@@ -32,6 +32,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #barra { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #fff; padding: calc(6px + env(safe-area-inset-top)) 12px 8px; }
 #barra button { display: flex; align-items: center; gap: 8px; background: rgb(18 19 58 / .72); color: #fff; min-height: 46px; padding: 0 16px 0 12px; border-radius: 23px; font-size: 16px; }
 #barra button:focus-visible { outline-color: var(--cartel); }
+#menu.hay::after { content: attr(data-n); min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--cartel); color: var(--noche); font: 700 14px/22px system-ui, sans-serif; text-align: center; }
 #barra #estado { font-size: 15px; font-weight: 600; padding: 0 14px; }
 #estado::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #5df0a5; }
 #estado.espera::before { background: var(--cartel); }

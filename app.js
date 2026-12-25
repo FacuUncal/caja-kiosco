@@ -25,7 +25,7 @@ const mem = {
   leer(k, def) { try { return JSON.parse(localStorage.getItem('caja.' + k)) ?? def; } catch { return def; } },
   poner(k, v) { localStorage.setItem('caja.' + k, JSON.stringify(v)); },
 };
-const VACIO = { usuario: null, productos: [], clientes: [], tickets: [], cfg: {} };
+const VACIO = { usuario: null, productos: [], clientes: [], tickets: [], cfg: {}, sinReg: [] };
 let conexion = mem.leer('conexion', null);
 let base = mem.leer('base', VACIO);           // última foto que mandó Google
 let cola = mem.leer('cola', []);              // operaciones todavía sin enviar
@@ -42,7 +42,7 @@ let E = VACIO, prod = {}, cli = {};           // lo que se ve: base + cola
 let vista = 'vender', busca = '', enviando = false, problema = '';
 
 function rearmar() {
-  E = structuredClone(base);
+  E = structuredClone(base); E.sinReg ||= [];
   prod = Object.fromEntries(E.productos.map((p) => [p.id, p]));
   cli = Object.fromEntries(E.clientes.map((c) => [c.id, c]));
   cola.forEach(aplicar);
@@ -56,6 +56,7 @@ function aplicar(op) {
     const i = d.items.map((x) => {
       const p = prod[x.id], env = p && p.de ? prod[p.de] : p, sub = r2(x.cant * x.precio);
       if (env && env.cs) env.st = r6(env.st - x.cant / (p.de ? Math.max(1, p.ue) : 1));
+      if (x.cod) E.sinReg = [...E.sinReg.filter((s) => s.cod !== x.cod), { cod: x.cod, n: x.desc, pr: x.precio, id: x.id, f: op.fecha }];
       t += sub; return [x.cant, x.desc, sub];
     });
     t = r2(t);
@@ -76,6 +77,8 @@ function aplicar(op) {
   } else if (op.tipo === 'cliente') {
     const c = cli[d.id];
     if (c) { c.n = d.nombre; c.tel = d.telefono; } else { const n = { id: d.id, n: d.nombre, tel: d.telefono, s: d.saldoInicial || 0 }; E.clientes.push(n); cli[n.id] = n; }
+  } else if (op.tipo === 'aviso') {
+    E.sinReg = E.sinReg.filter((s) => s.cod !== d.cod);
   } else if (op.tipo === 'pago') {
     if (cli[d.idCliente]) cli[d.idCliente].s = r2(cli[d.idCliente].s - d.monto);
   }
@@ -97,7 +100,8 @@ function registrar(tipo, datos, id, fecha = Date.now()) {
 /* ───────────── Sincronización ───────────── */
 
 async function llamar(datos, ms = 60000) {
-  const ctl = new AbortController(), reloj = setTimeout(() => ctl.abort(), ms);
+  const ctl = new AbortController(); if (datos.ops) cortarEnvio = () => ctl.abort();
+  const reloj = setTimeout(() => ctl.abort(), ms);
   try {
     // text/plain evita una consulta previa que Google no admite.
     const r = await fetch(conexion.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ clave: conexion.clave, ...datos }), signal: ctl.signal });
@@ -105,7 +109,9 @@ async function llamar(datos, ms = 60000) {
   } finally { clearTimeout(reloj); }
 }
 
-let repetir = false;
+let repetir = false, cortarEnvio = null;
+/** Al volver internet, el envío que quedó colgado se corta y se hace de nuevo: Google no duplica. */
+function volvioInternet() { if (enviando) { repetir = true; cortarEnvio?.(); } else sincronizar(); }
 async function sincronizar() {
   if (!conexion) return;
   if (enviando) { repetir = true; return; }
@@ -122,7 +128,7 @@ async function sincronizar() {
       ops.forEach((o) => { if (fin[o.id] && !fin[o.id].ok) rechazos.push({ op: o, error: fin[o.id].error }); });
       avance = Object.keys(fin).length > 0;
       cola = cola.filter((o) => !fin[o.id]);
-      base = { usuario: j.usuario, productos: j.productos, clientes: j.clientes, tickets: j.tickets, cfg: j.cfg };
+      base = { usuario: j.usuario, productos: j.productos, clientes: j.clientes, tickets: j.tickets, cfg: j.cfg, sinReg: j.sinReg || [] };
       mem.poner('rechazos', rechazos); mem.poner('cola', cola);
       try { mem.poner('base', base); } catch { /* la foto se vuelve a bajar; las ventas ya están guardadas */ }
       rearmar(); refrescar();
@@ -130,12 +136,13 @@ async function sincronizar() {
   } catch { problema = 'Sin conexión'; }
   enviando = false; pintarEstado();
   if (!problema && sueltos.length) revisarSueltos();
-  if (!problema && (repetir || (avance && cola.length))) sincronizar();
+  if (problema ? repetir : repetir || (avance && cola.length)) problema ? setTimeout(sincronizar, 1500) : sincronizar();
 }
 
 function pintarEstado() {
   const b = $('#estado'), n = cola.length;
   b.className = rechazos.length || problema === 'Clave rechazada' ? 'error' : problema || n ? 'espera' : '';
+  const avisos = sinRegistrar().length; $('#menu').classList.toggle('hay', avisos > 0); $('#menu').dataset.n = avisos;
   b.textContent = rechazos.length ? `${rechazos.length} con error` : [problema, n ? `${n} por enviar` : ''].filter(Boolean).join(' · ') || 'Al día';
 }
 
@@ -148,7 +155,7 @@ function pintar() {
   $('#volver').hidden = lector; $('#menu').hidden = !lector;
   $('#cobro').hidden = !lector || !carrito.length;
   if (!dentro) { Escaner.parar(); $('#vista').innerHTML = vConectar(); return; }
-  $('#vista').innerHTML = { vender: vVender, productos: vProductos, fiados: vFiados, ventas: vVentas, informe: vInforme, personas: vPersonas, ajustes: vAjustes }[vista]();
+  $('#vista').innerHTML = { vender: vVender, productos: vProductos, fiados: vFiados, ventas: vVentas, informe: vInforme, personas: vPersonas, ajustes: vAjustes, avisos: vAvisos }[vista]();
   if (vista === 'informe') traerInforme(); else if (vista === 'personas') traerPersonas(); else if (vista === 'ajustes') traerAjustes();
   pintarLista(); pintarEstado();
   if (lector) mirarCaja(); else if (!$('#cam').open) Escaner.parar();
@@ -235,9 +242,9 @@ function buscar(q, filtro = () => true) {
 const itemProd = (p, a) => `<li><button class="item" data-a="${a}" data-id="${esc(p.id)}"><span class="${p.act ? '' : 'anulado'}">${esc(p.n)}<small>${[stockDe(p), p.cb ? '' : 'sin código'].filter(Boolean).join(' · ')}</small></span>
   <span class="num">${p.pl ? 'Precio libre' : p.pr ? pesos(p.pr) : '<span class="mal">Sin precio</span>'}</span></button></li>`;
 
-/** Resultados para vender. Si no existe, se puede dar de alta con ese nombre y queda en el ticket. */
+/** Resultados para vender. Si no existe, se vende igual y queda en Notificaciones. */
 const paraVender = (q) => buscar(q, (p) => p.act).slice(0, 30).map((p) => itemProd(p, 'sumar')).join('')
-  || `<li><button class="item" data-a="nuevoProducto" data-n="${esc(q.trim())}"><span>Agregar “${esc(q.trim())}”<small>No está cargado: poné el precio y sigue en el ticket</small></span></button></li>`;
+  || `<li><button class="item" data-a="venderNombre" data-n="${esc(q.trim())}"><span>Vender “${esc(q.trim())}”<small>No está registrado: poné el precio y seguí</small></span></button></li>`;
 /** Fila de Productos. El administrador, o quien tenga permiso, la desliza a la izquierda para eliminar. */
 const puedeEliminar = () => E.usuario.elim ?? E.usuario.admin;
 const filaProd = (p) => !puedeEliminar() ? itemProd(p, 'producto')
@@ -327,15 +334,16 @@ function elegirProducto(titulo, fn, filtro) {
 
 /* ───────────── Vender ───────────── */
 
-function sumar(id, cuantos = 1) {
+function sumar(id, cuantos = 1, cod = '') {
   const p = prod[id]; if (!p) return;
   if (p.pl || !p.pr) return pedir(p.n, campo('precio', 'Precio', '', DEC + ' required'), 'Agregar', (f) => {
     const n = leerNum(f.precio); if (!(n > 0)) return falla('Escribí un precio mayor que cero.');
-    agregarLinea({ id, desc: p.n, cant: 1, precio: n, libre: true }); cerrar(); limpiarBusqueda();
+    agregarLinea({ id, desc: p.n, cant: 1, precio: n, libre: true, cod }); cerrar(); limpiarBusqueda();
   });
   const x = carrito.find((c) => c.id === id && !c.libre);
   if (x) { x.cant = r6(x.cant + cuantos); x.precio = p.pr; }
-  agregarLinea(x || { id, desc: p.n, cant: cuantos, precio: p.pr });
+  if (x && cod) x.cod = cod;
+  agregarLinea(x || { id, desc: p.n, cant: cuantos, precio: p.pr, cod });
   limpiarBusqueda();
 }
 /** En iPhone, tocar un resultado no cierra el teclado: hay que hacerlo acá para que vuelva la cámara. */
@@ -350,7 +358,7 @@ function varios() {
 
 let cobro = null;
 function cobrar() { cobro = { metodo: 'Efectivo', cliente: '' }; pintarCobro(); }
-const itemsCobro = () => carrito.map((x) => ({ id: x.id, desc: x.desc, cant: x.cant, precio: x.precio }));
+const itemsCobro = () => carrito.map((x) => ({ id: x.id, desc: x.desc, cant: x.cant, precio: x.precio, ...(x.cod && { cod: x.cod }) }));
 function pintarCobro() {
   const cs = [...E.clientes].sort((a, b) => a.n.localeCompare(b.n)), mp = cobro.metodo === 'Mercado Pago';
   abrirDlg('Cobrar', `<p class="cartel total">${pesos(total())}</p><form data-f="cobrar">
@@ -529,41 +537,96 @@ async function escanear(alLeer) {
 }
 $('#cam').addEventListener('close', () => { if ($('#cam').open) return; if (vista === 'vender' && base.usuario) mirarCaja(); else Escaner.parar(); });
 
+// La imagen quedó congelada: se vuelve a encender una vez y, si no alcanza, queda el botón a mano.
+Escaner.siSeTraba((insistio) => {
+  Escaner.apagar();
+  if ($('#cam').open) { $('#cam').close(); return avisar('La cámara se cortó. Probá de nuevo.'); }
+  if (vista !== 'vender' || !base.usuario) return;
+  if (!insistio) return mirarCaja();
+  $('#visorTexto').textContent = 'La cámara se detuvo.'; $('#prender').hidden = false; $('#visor').classList.add('apagado');
+});
+
 const porCodigo = (c) => E.productos.find((p) => p.cb && Escaner.normal(p.cb) === c);
 function codigoLeido(c) {
   const p = porCodigo(c);
-  if (vista === 'productos') { $('#cam').close(); return p ? editarProducto(p.id) : codigoNuevo(c); }
-  if (!p) return codigoNuevo(c);
+  if (vista === 'productos') { if ($('#cam').open) $('#cam').close(); return p ? editarProducto(p.id) : codigoNuevo(c); }
+  if (!p) return venderSinRegistrar(c);
   if (!p.act) return avisar(`${p.n} está eliminado. ${puedeEliminar() ? 'Se recupera desde Productos.' : 'Lo puede recuperar el administrador.'}`);
   sumar(p.id);
   $('#vista').scrollTop = 0;
 }
-let buscandoCodigo = 0;
-/** Código que no está en el negocio: si el catálogo lo conoce, solo falta el precio y la cantidad. */
+
+/** Productos propios, todavía sin código, que se parecen a ese nombre. */
+function parecidos(nombre) {
+  const de = (t) => plano(t).split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !/^\d/.test(w)), ts = de(nombre);
+  return E.productos.filter((p) => p.act && !p.cb).map((p) => ({ p, v: de(p.n).reduce((s, w) => s + (ts.some((t) => t.startsWith(w) || w.startsWith(t)) ? w.length : 0), 0) }))
+    .filter((x) => x.v).sort((a, b) => b.v - a.v || a.p.n.length - b.p.n.length).slice(0, 4).map((x) => x.p);
+}
+const listaParecidos = (l, a, c) => `<ul class="lista" style="margin:0">${l.map((p) => itemProd(p, a).replace('<button ', `<button type="button" data-c="${esc(c)}" `)).join('')}</ul>`;
+
+let turnoCodigo = 0;
+/** El lector solo vende: si el código no está registrado, alcanza con el precio y queda anotado en Notificaciones. */
+async function venderSinRegistrar(c, nombre = '') {
+  const ya = c && carrito.find((x) => x.cod === c);
+  if (ya) { ya.cant = r6(ya.cant + 1); agregarLinea(ya); return pintarCarrito(); }
+  const turno = ++turnoCodigo, s = E.sinReg.find((x) => x.cod === c);
+  if (s?.n && !s.n.startsWith('Código ')) nombre = s.n;
+  abrirDlg('Todavía no está registrado', `<form data-f="sinReg" data-c="${esc(c)}"><p style="margin:0">Poné el precio y seguí vendiendo. Queda anotado en Notificaciones para registrarlo después.</p>
+    ${campo('precio', 'Precio', s ? conComa(s.pr) : '', DEC + ' required autofocus')}${campo('desc', 'Qué es (opcional)', nombre, 'maxlength="100"')}
+    <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Agregar al ticket</button><div id="parecidos"></div></form>`);
+  if (!c) return;
+  if (!nombre) nombre = await Catalogo.nombre(c);
+  const f = $('#dlg [data-f=sinReg]'); if (turno !== turnoCodigo || !f || !nombre) return;
+  if (!f.elements.desc.value) f.elements.desc.value = nombre;
+  const l = parecidos(nombre);
+  if (l.length) $('#parecidos').innerHTML = `<p style="margin:8px 0">O tocá el tuyo, si es alguno de estos:</p>${listaParecidos(l, 'esEste', c)}`;
+}
+
+/** Desde Productos: ese código puede ser de un producto que ya está cargado sin código, o de uno nuevo. */
 async function codigoNuevo(c) {
-  const turno = ++buscandoCodigo;
+  const turno = ++turnoCodigo;
   abrirDlg('Buscando producto…', `<p>Código <strong>${esc(c)}</strong></p>`);
   const nombre = await Catalogo.nombre(c);
-  if (turno !== buscandoCodigo || !$('#dlg').open) return;
-  if (nombre) return editarProducto(null, c, nombre, true);
-  abrirDlg('Código sin cargar', `<p>El código <strong>${esc(c)}</strong> no está en ningún producto.</p><div class="campos">
-    <button class="ppal" data-a="vincular" data-c="${esc(c)}">Es un producto que ya tengo</button><button data-a="nuevoProducto" data-c="${esc(c)}">Agregar producto nuevo</button></div>`);
+  if (turno === turnoCodigo && $('#dlg').open) resolver(c, nombre);
+}
+function resolver(c, nombre, aviso) {
+  const conCodigo = /^\d/.test(c), usado = aviso?.id && prod[aviso.id], l = conCodigo ? [...new Set([usado && !usado.cb ? usado : null, ...parecidos(nombre)])].filter(Boolean).slice(0, 4) : [];
+  turnoCodigo++;
+  abrirDlg(nombre || 'Código sin registrar', `<div class="campos">${conCodigo ? `<p class="suave" style="margin:0">Código ${esc(c)}</p>` : ''}
+    ${l.length ? `<p style="margin:0">¿Es alguno de tus productos? Tocalo y le queda guardado el código.</p>${listaParecidos(l, 'vincularA', c)}` : ''}
+    ${conCodigo ? `<button data-a="vincular" data-c="${esc(c)}">Buscar en mis productos</button>` : ''}
+    <button class="ppal" data-a="registrarNuevo" data-c="${esc(c)}" data-n="${esc(nombre)}">Es un producto nuevo</button>
+    ${aviso ? `<button data-a="olvidar" data-c="${esc(c)}">No avisarme más</button>` : ''}</div>`);
+}
+/** Le guarda el código a un producto que ya existía y lo abre, para poder sumarle mercadería. */
+function vincularA(id, c) {
+  if (!registrar('producto', { id, campos: { Codigo_Barras: c } }, nuevoId('E'))) return;
+  cerrar(); pintar(); avisar(`Código guardado en ${prod[id].n}`);
+  if (vista === 'productos') editarProducto(id);
+}
+
+/* ───────────── Notificaciones ───────────── */
+
+const sinRegistrar = () => { const n = new Set(E.productos.map((p) => 'N:' + plano(p.n).trim().slice(0, 80))); return E.sinReg.filter((s) => !n.has(s.cod) && !(/^\d/.test(s.cod) && porCodigo(s.cod))).sort((a, b) => b.f - a.f); };
+function vAvisos() {
+  const l = sinRegistrar();
+  return `<h1>Notificaciones</h1>${l.length ? `<p>Se vendieron sin estar registrados. Tocá uno para registrarlo.</p><ul class="lista">${l.map((s) => `<li><button class="item" data-a="verAviso" data-c="${esc(s.cod)}"><span>${esc(s.n)}<small>Este producto todavía no fue registrado</small><small>Última venta: ${new Date(s.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</small></span><span class="num">${pesos(s.pr)}</span></button></li>`).join('')}</ul>`
+    : '<p class="vacio">No hay nada pendiente.</p>'}`;
 }
 
 /* ───────────── Productos ───────────── */
 
 let edita = null;
-function editarProducto(id, codigo = '', nombre = '', conocido = false) {
-  const p = prod[id], n = !p, x = p || { n: nombre, cb: codigo, cat: '', pr: '', de: '', ue: '', act: true }, adm = E.usuario.admin;
-  edita = { id: id || nuevoId('P'), nuevo: n, de: x.de, vender: vista === 'vender' && !!(codigo || nombre) };
+function editarProducto(id, codigo = '', nombre = '', conocido = false, precio = '', aviso = '') {
+  const p = prod[id], n = !p, x = p || { n: nombre, cb: codigo, cat: '', pr: precio, de: '', ue: '', act: true }, adm = E.usuario.admin;
+  edita = { id: id || nuevoId('P'), nuevo: n, de: x.de, aviso };
   const cats = [...new Set(E.productos.map((q) => q.cat).filter(Boolean))].sort();
   abrirDlg(conocido ? '¡Lo encontré!' : n ? 'Producto nuevo' : 'Producto', conocido ? `<form data-f="producto">
     ${campo('n', 'Nombre', x.n, 'required maxlength="120"')}
-    <div class="par">${campo('pr', 'A cuánto lo vendés', '', DEC + ' required autofocus')}${campo('real', 'Cuántos tenés', '', DEC)}</div>
+    <div class="par">${campo('pr', 'A cuánto lo vendés', conComa(x.pr), DEC + ' required autofocus')}${campo('real', 'Cuántos tenés', '', DEC)}</div>
     ${adm ? campo('co', 'Cuánto te costó cada uno (opcional)', '', DEC) + tilde('compra', 'Es una compra nueva: sumarla a lo invertido') : ''}
     <input type="hidden" name="cat" value=""><input type="hidden" name="cb" value="${esc(codigo)}"><input type="hidden" name="sku" value="">
     <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Guardar</button>
-    <button type="button" data-a="vincular" data-c="${esc(codigo)}">Ya lo tengo cargado con otro nombre</button>
     <small class="suave">Nombre de referencia: SEPA, Precios Claros (<a href="https://creativecommons.org/licenses/by/4.0/deed.es" target="_blank" rel="noopener">CC BY 4.0</a>). Podés corregirlo.</small></form>` : `<form data-f="producto">
     ${campo('n', 'Nombre', x.n, 'required maxlength="120"')}
     ${adm ? `<div class="par">${campo('pr', 'Precio de venta', conComa(x.pr), DEC)}${campo('co', 'Costo de compra', conComa(x.co), DEC)}</div>` : campo('pr', 'Precio', conComa(x.pr), DEC)}
@@ -597,6 +660,8 @@ function guardarProducto(f, form) {
   const nums = {}, leidos = { pr: 'Precio', co: 'Costo', ue: 'Unidades', real: 'Cantidad', entra: 'Cantidad' };
   for (const k in leidos) if (f[k]?.trim()) { nums[k] = leerNum(f[k]); if (!(nums[k] >= 0)) return falla(`Revisá el número en ${leidos[k]}.`); }
   if (!f.n.trim()) return falla('Falta el nombre.');
+  const igual = edita.nuevo && E.productos.find((q) => q.act && plano(q.n).trim() === plano(f.n).trim());
+  if (igual) return falla(`Ya tenés “${igual.n}”. Para sumarle mercadería, cerrá esto y tocalo en Productos.`);
   const cb = Escaner.normal(f.cb), otro = cb && porCodigo(cb);
   if (otro && otro.id !== edita.id) return falla(`Ese código ya es de ${otro.n}.`);
   if (edita.de && !(nums.ue >= 1)) return falla('Escribí cuántas unidades trae el envase.');
@@ -617,9 +682,8 @@ function guardarProducto(f, form) {
     if (delta || !p?.cs) registrar('ajuste', { idProducto: edita.id, delta, motivo: edita.nuevo ? (marcado('compra') ? 'Compra' : 'Inicial') : nums.entra ? 'Compra' : 'Ajuste' }, nuevoId('M'));
   }
   datosInforme = {}; rehacerInforme = true;
-  const alTicket = edita.nuevo && edita.vender;
+  if (edita.aviso) registrar('aviso', { cod: edita.aviso }, nuevoId('AV'));
   cerrar(); pintar(); avisar('Producto guardado');
-  if (alTicket) sumar(edita.id);
 }
 
 /* ───────────── Fiados y tickets ───────────── */
@@ -778,11 +842,11 @@ function cuerpoAjustes({ negocio, mp, py }) {
 
 /* ───────────── Eventos ───────────── */
 
-const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M4 7h16v12H4zM8 7V4h8v3M8 12h8M8 15h5', informe: 'M5 20V11M12 20V4M19 20v-6', personas: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .800 3 2.500 3 5.500', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5' };
+const ICO = { avisos: 'M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4', productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M4 7h16v12H4zM8 7V4h8v3M8 12h8M8 15h5', informe: 'M5 20V11M12 20V4M19 20v-6', personas: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .800 3 2.500 3 5.500', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5' };
 function verMenu() {
   const hoy = new Date().toDateString(), deben = E.clientes.reduce((s, c) => s + Math.max(0, c.s), 0), dia = E.tickets.filter((t) => t.e === 'Cerrado' && new Date(t.f).toDateString() === hoy).reduce((s, t) => s + t.t, 0);
   const ir = (v, t, d) => `<button data-a="ir" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[v]}"/></svg><span>${t}<small class="num">${d}</small></span></button>`;
-  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act).length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}${E.usuario.admin ? ir('informe', 'Informe', 'Cómo viene el mes') + ir('personas', 'Personas', 'Tu equipo y sus permisos') : ''}${ir('ajustes', 'Ajustes', E.usuario.admin ? 'Perfil, Mercado Pago y PedidosYa' : 'Tu perfil')}</div>`);
+  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act).length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}${ir('avisos', 'Notificaciones', sinRegistrar().length ? `${cifra(sinRegistrar().length)} sin registrar` : 'Nada pendiente')}${E.usuario.admin ? ir('informe', 'Informe', 'Cómo viene el mes') + ir('personas', 'Personas', 'Tu equipo y sus permisos') : ''}${ir('ajustes', 'Ajustes', E.usuario.admin ? 'Perfil, Mercado Pago y PedidosYa' : 'Tu perfil')}</div>`);
 }
 /** Cada venta queda a nombre de quien tiene la clave: antes de cambiar, tiene que estar todo enviado. */
 function cambiarPersona() {
@@ -792,13 +856,13 @@ function cambiarPersona() {
     let j; conexion = nueva;
     try { j = await llamar({ ops: [] }); } catch { /* se avisa abajo */ }
     if (!j?.ok) { conexion = antes; b.disabled = false; return falla(j?.auth === false ? 'Esa clave no es correcta.' : 'No pude conectar. Probá de nuevo.'); }
-    base = { usuario: j.usuario, productos: j.productos, clientes: j.clientes, tickets: j.tickets, cfg: j.cfg }; mem.poner('conexion', conexion); mem.poner('base', base); dejarPendiente(); mano = null;
+    base = { usuario: j.usuario, productos: j.productos, clientes: j.clientes, tickets: j.tickets, cfg: j.cfg, sinReg: j.sinReg || [] }; mem.poner('conexion', conexion); mem.poner('base', base); dejarPendiente(); mano = null;
     vista = 'vender'; datosInforme = {}; rearmar(); cerrar(); pintar(); sincronizar(); avisar(`Hola, ${j.usuario.n}`);
   });
 }
 
 const A = {
-  menu: verMenu, prender: mirarCaja, persona: cambiarPersona, ventaMano,
+  menu: verMenu, prender: () => { Escaner.reiniciar(); mirarCaja(); }, persona: cambiarPersona, ventaMano,
   mes: (b) => { const d = new Date(+mesInforme.slice(0, 4), +mesInforme.slice(5) - 1 + +b.dataset.d, 1); mesInforme = mesDe(d); pintar(); },
   personaNueva: () => pedir('Agregar una persona', campo('nombre', 'Nombre', '', 'required maxlength="40"') + '<p class="suave" style="margin:0">Entra como empleado. Después le mandás la invitación.</p>', 'Crear invitación', (f) => { $('#dlg .ppal').disabled = true; traerPersonas({ nuevo: f.nombre.trim() }); }),
   invitar: (b) => { if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = 'Se desconecta su teléfono actual. ¿Seguir?'; return; } b.disabled = true; traerPersonas({ id: b.dataset.id, invitar: true }); },
@@ -833,7 +897,7 @@ const A = {
   elegido: (b) => alEnviar.elegido(b.dataset.id),
   producto: (b) => editarProducto(b.dataset.id),
   nuevoProducto: (b) => editarProducto(null, b.dataset.c || '', b.dataset.n || ''),
-  vincular: (b) => { const c = b.dataset.c; elegirProducto('¿Cuál es?', (id) => { if (registrar('producto', { id, campos: { Codigo_Barras: c } }, nuevoId('E'))) { cerrar(); if (vista === 'vender') sumar(id); else pintar(); avisar('Código guardado'); } }); },
+  vincular: (b) => { const c = b.dataset.c; elegirProducto('¿Cuál de tus productos es?', (id) => vincularA(id, c), (p) => p.act && !p.cb); },
   escanearCampo: (b) => escanear((c) => { $('#cam').close(); b.previousElementSibling.value = c; }),
   elegirEnvase: () => { const f = Object.fromEntries(new FormData($('#dlg form'))), id = edita.nuevo ? null : edita.id, yo = edita; elegirProducto('¿De qué envase sale?', (env) => {
     editarProducto(id, f.cb); edita = { ...yo, de: env }; const g = $('#dlg form');
@@ -842,6 +906,12 @@ const A = {
     ['br', 'pl', 'pub'].forEach((k) => { if (g.elements[k]) g.elements[k].checked = k in f; }); g.elements.ue.focus();
   }, (p) => !p.de && p.id !== yo.id); },
   sinEnvase: () => { edita.de = ''; $('#stock').innerHTML = camposStock(prod[edita.id] || {}); },
+  venderNombre: (b) => venderSinRegistrar('', b.dataset.n),
+  esEste: (b) => { cerrar(); sumar(b.dataset.id, 1, b.dataset.c); },
+  vincularA: (b) => vincularA(b.dataset.id, b.dataset.c),
+  verAviso: (b) => { const s = E.sinReg.find((x) => x.cod === b.dataset.c); if (s) resolver(s.cod, s.n.startsWith('Código ') ? '' : s.n, s); },
+  olvidar: (b) => { if (registrar('aviso', { cod: b.dataset.c }, nuevoId('AV'))) { cerrar(); pintar(); avisar('Aviso quitado'); } },
+  registrarNuevo: (b) => { const s = E.sinReg.find((x) => x.cod === b.dataset.c); editarProducto(null, /^\d/.test(b.dataset.c) ? b.dataset.c : '', b.dataset.n, !!b.dataset.n && /^\d/.test(b.dataset.c), s?.pr || '', s?.cod || ''); },
   nuevoCliente: () => nuevoCliente(),
   cliente: (b) => verCliente(b.dataset.id),
   pagaTodo: (b) => { const f = b.closest('form'); f.elements.monto.value = String(cli[f.dataset.id].s).replace('.', ','); },
@@ -850,6 +920,10 @@ const A = {
   descartar: (b) => { rechazos.splice(b.dataset.i, 1); mem.poner('rechazos', rechazos); pintar(); },
 };
 const F = {
+  sinReg(f, form) {
+    const n = leerNum(f.precio), c = form.dataset.c, desc = f.desc.trim(); if (!(n > 0)) return falla('Escribí un precio mayor que cero.');
+    agregarLinea({ id: '', desc: desc || `Código ${c}`, cant: 1, precio: n, libre: true, cod: c || 'N:' + plano(desc).slice(0, 80) }); cerrar(); limpiarBusqueda();
+  },
   async conectar(f, form) {
     const inv = leerInvitacion(f.codigo);
     if (!inv && f.codigo.trim()) return falla('No encontré el código. Copiá la invitación completa, desde CAJA hasta el final.');
@@ -902,7 +976,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.target.id !== 'busca') return;
   e.preventDefault();
   const q = e.target.value.trim(), c = Escaner.normal(q), p = q && porCodigo(c), l = buscar(q, (x) => x.act);
-  if (p) { limpiarBusqueda(); codigoLeido(c); } else if (/^\d{8,14}$/.test(c)) { limpiarBusqueda(); codigoNuevo(c); }
+  if (p || /^\d{8,14}$/.test(c)) { limpiarBusqueda(); codigoLeido(c); }
   else if (l.length === 1 && q) vista === 'vender' ? sumar(l[0].id) : editarProducto(l[0].id);
 });
 
@@ -919,7 +993,7 @@ if ('serviceWorker' in navigator && window === window.top) {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { actualizarApp(reg); reg.update().catch(() => {}); } });
   }).catch(() => {});
 }
-addEventListener('online', sincronizar);
+addEventListener('online', volvioInternet);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   sincronizar();

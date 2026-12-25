@@ -14,7 +14,8 @@ const Catalogo = (() => {
     } catch { return null; } finally { clearTimeout(t); }
   }
   /** Nombre del producto, o '' si no está. Primero mira en el teléfono y después en internet. */
-  async function nombre(codigo) {
+  const nombre = (codigo) => Promise.race([buscar(codigo).catch(() => ''), new Promise((f) => setTimeout(() => f(''), 2500))]); // sin internet no hay que esperar
+  async function buscar(codigo) {
     if (!/^\d{8,14}$/.test(codigo)) return '';
     const r = ruta(codigo.slice(-2)), g = await guardado(r), d = g ? await g.json() : await bajar(r);
     return (d && Object.hasOwn(d, codigo) && d[codigo]) || '';

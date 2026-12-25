@@ -81,7 +81,7 @@ const Escaner = (() => {
   /** Muestra la cámara en ese video y avisa cada código. Si ya estaba leyendo ahí, no hace nada. */
   async function mirar(video, alLeer) {
     if (donde === video && sirve()) return;
-    const turno = ++vivo; donde = video;
+    const turno = ++vivo; donde = video; tiempo = -1; desde = Date.now();
     try {
       const s = await encender();
       if (turno !== vivo) return;
@@ -102,7 +102,7 @@ const Escaner = (() => {
       let c = null;
       if (video.videoWidth && !document.hidden) {
         try {
-          if (nativo) c = ((await nativo.detect(video))[0] || {}).rawValue || null;
+          if (nativo) c = ((await Promise.race([nativo.detect(video), new Promise((f) => setTimeout(() => f([]), 1500))]))[0] || {}).rawValue || null;
           else {
             cv.width = Math.min(1280, video.videoWidth); cv.height = Math.round(video.videoHeight * cv.width / video.videoWidth);
             ctx.drawImage(video, 0, 0, cv.width, cv.height); c = cuadro(ctx, cv.width, cv.height);
@@ -122,11 +122,25 @@ const Escaner = (() => {
     paso();
   }
 
+  /* El teléfono puede dejar la imagen congelada (al abrir el centro de control, por ejemplo) sin avisar.
+     Si no llegan imágenes nuevas: primero se reanuda, después se vuelve a encender y, si sigue, se avisa. */
+  let tiempo = -1, desde = 0, intento = 0, alTrabarse = null;
+  setInterval(() => {
+    const ahora = Date.now();
+    if (!donde || !stream || document.hidden) { desde = ahora; return; }
+    if (tiempo < 0) { tiempo = donde.currentTime; return; } // recién encendida: todavía no prueba que se mueva
+    if (donde.currentTime !== tiempo && sirve()) { tiempo = donde.currentTime; desde = ahora; intento = 0; return; }
+    const quieta = ahora - desde;
+    if (intento === 0 && quieta > 2000) { intento = 1; donde.play().catch(() => {}); }
+    else if (intento === 1 && quieta > 4000) { intento = 2; alTrabarse?.(false); }
+    else if (intento === 2 && quieta > 6000) { intento = 3; alTrabarse?.(true); }
+  }, 500);
+
   /** Deja de leer, sin apagar la cámara. */
   function parar() { vivo++; donde = null; }
-  function apagar() { parar(); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  function apagar() { parar(); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; pidiendo = null; }
   /** Al volver a la app, el teléfono puede haber cortado la cámara. */
   const cortada = () => !!stream && (!sirve() || stream.getVideoTracks()[0].muted);
 
-  return { mirar, parar, apagar, cortada, normal, linea };
+  return { mirar, parar, apagar, cortada, normal, linea, reiniciar: () => { apagar(); intento = 0; }, siSeTraba: (f) => { alTrabarse = f; } };
 })();
