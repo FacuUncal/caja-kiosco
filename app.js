@@ -755,6 +755,9 @@ async function traerAjustes(cambio = {}) {
   else if (!Object.keys(cambio).length) $('#ajustes').innerHTML = `<p class="vacio">${j ? esc(j.error || FALTA_GOOGLE) : 'Esta parte necesita internet.'}</p>`;
   return j;
 }
+/** Provincias y ciudades escritas como las tiene Mercado Libre: Mercado Pago rechaza cualquier otra forma. */
+const opciones = (lista, v) => `<option value="">Elegí…</option>${lista.map((x) => `<option${v && plano(x) === plano(v) ? ' selected' : ''}>${esc(x)}</option>`).join('')}`;
+const ciudadesDe = (prov, v) => opciones(LUGARES[Object.keys(LUGARES).find((p) => prov && plano(p) === plano(prov))] || [], v);
 const paso = (bien, t, x = '') => `<li class="${bien ? 'hecho' : ''}"><strong>${bien ? 'Listo' : 'Falta'}:</strong> ${t}${x ? `<small class="suave">${x}</small>` : ''}</li>`;
 function cuerpoAjustes({ negocio, mp, py }) {
   const listo = mp.token && !mp.error && mp.caja && mp.activo;
@@ -764,7 +767,8 @@ function cuerpoAjustes({ negocio, mp, py }) {
       ${mp.token ? paso(!mp.error, mp.error ? 'Mercado Pago no aceptó la credencial' : `cuenta ${esc(mp.cuenta)}${mp.prueba ? ' (de prueba)' : ''}`, esc(mp.error)) : ''}
       ${mp.token && !mp.error ? paso(mp.caja, 'caja creada en esa cuenta') + paso(mp.activo, 'QR activado') : ''}</ul>
     ${mp.token && !mp.error && !mp.caja ? `<form data-f="mpDatos" class="campos"><p style="margin:0">Mercado Pago pide la dirección del negocio para crear la caja.</p><div class="par">${campo('calle', 'Calle', mp.calle, 'required')}${campo('numero', 'Número', mp.numero, 'required')}</div>
-      <div class="par">${campo('ciudad', 'Ciudad', mp.ciudad, 'required')}${campo('provincia', 'Provincia', mp.provincia, 'required')}</div>
+      <div class="par"><label>Provincia<select name="provincia" required>${opciones(Object.keys(LUGARES), mp.provincia)}</select></label><label>Ciudad<select name="ciudad" required>${ciudadesDe(mp.provincia, mp.ciudad)}</select></label></div>
+      <small class="suave">Si tu localidad no aparece, elegí la más cercana o el partido.</small>
       ${campo('lugar', 'Ubicación', mp.lugar, 'required placeholder="-34.6037, -58.3816"')}<small class="suave">En Google Maps, mantené apretado sobre el negocio y copiá los dos números.</small>
       <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Crear caja y activar el QR</button></form>` : ''}
     ${mp.token && !mp.error && mp.caja ? `<button class="ancho" data-a="mpActivo" data-v="${mp.activo ? '' : 1}">${mp.activo ? 'Apagar el QR' : 'Activar el QR'}</button>` : ''}</section>
@@ -891,7 +895,7 @@ document.addEventListener('input', (e) => { if (e.target.id === 'busca') { busca
 document.addEventListener('focusin', (e) => { if (e.target.id === 'busca') document.body.classList.add('buscando'); });
 document.addEventListener('focusout', (e) => { if (e.target.id === 'busca') setTimeout(() => { if (document.activeElement?.id !== 'busca') document.body.classList.remove('buscando'); }, 300); });
 document.addEventListener('mouseover', (e) => { const b = e.target.closest?.('.barras button'); if (b && !b.classList.contains('elegida')) A.barra(b); });
-document.addEventListener('change', (e) => { if (e.target.dataset.permiso) { e.target.disabled = true; traerPersonas({ id: e.target.dataset.permiso, eliminar: e.target.checked }); } if (e.target.name === 'cliente' && cobro) cobro.cliente = e.target.value; if (e.target.name === 'cli' && mano) mano.cliente = e.target.value; });
+document.addEventListener('change', (e) => { if (e.target.name === 'provincia') e.target.form.ciudad.innerHTML = ciudadesDe(e.target.value); if (e.target.dataset.permiso) { e.target.disabled = true; traerPersonas({ id: e.target.dataset.permiso, eliminar: e.target.checked }); } if (e.target.name === 'cliente' && cobro) cobro.cliente = e.target.value; if (e.target.name === 'cli' && mano) mano.cliente = e.target.value; });
 // Enter: sirve también para lectores de código USB o Bluetooth, que escriben el número y mandan Enter.
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'manoBusca') { e.preventDefault(); $('#manoLista .item')?.click(); return; }
