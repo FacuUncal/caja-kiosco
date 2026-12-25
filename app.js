@@ -148,8 +148,8 @@ function pintar() {
   $('#volver').hidden = lector; $('#menu').hidden = !lector;
   $('#cobro').hidden = !lector || !carrito.length;
   if (!dentro) { Escaner.parar(); $('#vista').innerHTML = vConectar(); return; }
-  $('#vista').innerHTML = { vender: vVender, productos: vProductos, fiados: vFiados, ventas: vVentas, informe: vInforme, personas: vPersonas }[vista]();
-  if (vista === 'informe') traerInforme(); else if (vista === 'personas') traerPersonas();
+  $('#vista').innerHTML = { vender: vVender, productos: vProductos, fiados: vFiados, ventas: vVentas, informe: vInforme, personas: vPersonas, ajustes: vAjustes }[vista]();
+  if (vista === 'informe') traerInforme(); else if (vista === 'personas') traerPersonas(); else if (vista === 'ajustes') traerAjustes();
   pintarLista(); pintarEstado();
   if (lector) mirarCaja(); else if (!$('#cam').open) Escaner.parar();
 }
@@ -157,18 +157,29 @@ function pintar() {
 /** Repinta sin perder lo que se está escribiendo. */
 function refrescar() {
   if (vista === 'informe' && rehacerInforme && !cola.length) { rehacerInforme = false; traerInforme(); }
-  if (vista === 'informe' || vista === 'personas') return pintarEstado();
+  if (['informe', 'personas', 'ajustes'].includes(vista)) return pintarEstado();
   if (!$('#busca')) return pintar();
   pintarLista(); pintarEstado();
   if (vista === 'vender') pintarCarrito();
 }
 
+/** La invitación junta la dirección del negocio y la clave de la persona. Se puede pegar el mensaje entero. */
+function armarInvitacion(clave) {
+  const m = /^https:\/\/script\.google\.com\/macros\/s\/([\w-]+)\/exec$/.exec(conexion.url);
+  return m ? `CAJA.${m[1]}.${clave}` : `CAJA!${encodeURIComponent(conexion.url)}!${clave}`;
+}
+function leerInvitacion(t) {
+  const m = /CAJA\.([\w-]+)\.([0-9a-f]{32})\b/.exec(t || ''), o = /CAJA!([^!\s]+)!([0-9a-f]{32})\b/.exec(t || '');
+  return m ? { url: `https://script.google.com/macros/s/${m[1]}/exec`, clave: m[2] } : o ? { url: decodeURIComponent(o[1]), clave: o[2] } : null;
+}
 const vConectar = () => `
   <h1>Conectar este teléfono</h1>
-  <p>Estos datos los da el administrador, una sola vez por teléfono.</p>
+  <p>Pegá la invitación que te mandó quien administra el negocio. Se hace una sola vez.</p>
   <form data-f="conectar" class="campos">
-    <label>Dirección de la planilla<input name="url" type="url" required autocomplete="off" placeholder="https://script.google.com/…/exec" value="${esc(conexion?.url)}"></label>
-    <label>Tu clave<input name="clave" type="password" required autocomplete="off" value=""></label>
+    <label>Invitación<textarea name="codigo" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="CAJA…"></textarea></label>
+    <details><summary>Soy el dueño: tengo la dirección y la clave</summary><div class="campos">
+      <label>Dirección de la planilla<input name="url" type="url" autocomplete="off" placeholder="https://script.google.com/…/exec"></label>
+      <label>Tu clave<input name="clave" type="password" autocomplete="off"></label></div></details>
     <button class="ppal">Conectar</button>
     <p id="falla" class="mal" role="alert"></p>
   </form>`;
@@ -344,7 +355,7 @@ function pintarCobro() {
   const cs = [...E.clientes].sort((a, b) => a.n.localeCompare(b.n)), mp = cobro.metodo === 'Mercado Pago';
   abrirDlg('Cobrar', `<p class="cartel total">${pesos(total())}</p><form data-f="cobrar">
     ${seg('metodo', 'Paga con', ['Efectivo', 'Mercado Pago', 'Fiado'], cobro.metodo)}
-    ${mp && !E.cfg.mpa ? '<p class="nota">Todavía no vinculaste Mercado Pago, por eso no aparece el QR. Cobrá con tu QR o alias de siempre y después finalizá.</p>' : ''}
+    ${mp && !E.cfg.mpa ? `<p class="nota">El QR con el monto todavía no está activado${E.usuario.admin ? ': se activa en Menú > Ajustes' : ''}. Cobrá con el QR o alias de siempre y después finalizá.</p>` : ''}
     ${cobro.metodo === 'Fiado' ? `<label>Cliente<select name="cliente"><option value="">Elegí un cliente</option>${cs.map((c) => `<option value="${esc(c.id)}" ${c.id === cobro.cliente ? 'selected' : ''}>${esc(c.n)} (${c.s < 0 ? 'a favor ' + pesos(-c.s) : 'debe ' + pesos(c.s)})</option>`).join('')}</select></label>
       <button type="button" data-a="clienteEnCobro">Cliente nuevo</button>` : ''}
     <p id="falla" class="mal" role="alert" hidden></p>
@@ -707,31 +718,73 @@ function cuerpoInforme(r) {
     ${ranking('Quién vendió', orden(r.personas))}`;
 }
 
-const vPersonas = () => '<h1>Personas</h1><div id="personas"><p class="vacio">Buscando…</p></div>';
+const vPersonas = () => '<div class="fila entre"><h1>Personas</h1><button data-a="personaNueva">Agregar</button></div><div id="personas"><p class="vacio">Buscando…</p></div>';
 async function traerPersonas(cambio = {}) {
   let j;
   try { j = await llamar({ equipo: { ver: true, ...cambio } }); } catch { /* se avisa abajo */ }
   if (vista !== 'personas' || !$('#personas')) return;
-  if (cambio.id && !j?.equipo) { avisar('No se pudo cambiar. Revisá la conexión.'); return traerPersonas(); }
+  if ((cambio.id || cambio.nuevo) && !j?.equipo) {
+    if (cambio.nuevo && $('#dlg').open) { $('#dlg .ppal').disabled = false; return falla(j?.error || 'No pude conectar. Probá de nuevo.'); }
+    avisar(j?.error || 'No se pudo cambiar. Revisá la conexión.'); return traerPersonas();
+  }
   $('#personas').innerHTML = j?.equipo ? `<ul class="lista">${j.equipo.map((p) => `<li class="persona"><strong>${esc(p.n)}</strong><small class="suave">${p.admin ? 'Administrador: puede hacer todo' : 'Empleado: vende, carga productos y maneja fiados'}</small>
-      ${p.admin ? '' : `<label class="tilde"><input type="checkbox" data-permiso="${esc(p.id)}" ${p.elim ? 'checked' : ''}>Puede eliminar productos</label>`}</li>`).join('')}</ul>`
+      ${p.admin ? '' : `<label class="tilde"><input type="checkbox" data-permiso="${esc(p.id)}" ${p.elim ? 'checked' : ''}>Puede eliminar productos</label><div class="pie"><button data-a="invitar" data-id="${esc(p.id)}" data-n="${esc(p.n)}">Invitar de nuevo</button><button class="peligro" data-a="quitarPersona" data-id="${esc(p.id)}">Quitar</button></div>`}</li>`).join('')}</ul>`
     : `<p class="vacio">${j ? esc(j.error || FALTA_GOOGLE) : 'Esta parte necesita internet.'}</p>`;
-  if (cambio.id) avisar('Permiso guardado');
+  if (j?.invitacion) verInvitacion(j.invitacion); else if (cambio.quitar) avisar('Ya no puede entrar'); else if (cambio.id) avisar('Permiso guardado');
 }
+let mensajeInvitacion = '';
+function verInvitacion({ n, clave }) {
+  const codigo = armarInvitacion(clave);
+  mensajeInvitacion = `Hola ${n}. Para usar la caja${E.cfg.neg ? ' de ' + E.cfg.neg : ''}:\n1. Abrí ${location.origin}${location.pathname.replace(/index\.html$/, '')} (iPhone: con Safari. Android: con Chrome).\n2. Tocá Compartir o el menú, y Agregar a inicio.\n3. Abrila desde el ícono y pegá esta invitación:\n${codigo}`;
+  abrirDlg(`Invitación para ${n}`, `<div class="campos"><p style="margin:0">Mandásela solo a ${esc(n)}: con esto entra con su nombre. Si la perdés, le hacés otra.</p>
+    <textarea readonly rows="4" aria-label="Invitación">${esc(codigo)}</textarea>${navigator.share ? '<button class="ppal" data-a="compartirInv">Enviar</button>' : ''}<button data-a="copiarInv">Copiar mensaje</button></div>`);
+}
+
+/* ───────────── Ajustes ───────────── */
+
+const vAjustes = () => `<h1>Ajustes</h1>
+  <section class="grafico"><h2>Tu perfil</h2><form data-f="perfil" class="campos">${campo('nombre', 'Tu nombre', E.usuario.n, 'required maxlength="40"')}<button>Guardar</button></form></section>
+  ${E.usuario.admin ? '<div id="ajustes"><p class="vacio">Buscando…</p></div>' : ''}
+  <section class="grafico"><h2>Este teléfono</h2><p style="margin:0 0 12px">Lo usa ${esc(E.usuario.n)}.</p><button class="ancho" data-a="persona">Cambiar de persona</button></section>`;
+async function traerAjustes(cambio = {}) {
+  let j;
+  try { j = await llamar({ ajustes: { ver: true, ...cambio } }); } catch { /* se avisa abajo */ }
+  if (j?.ajustes && Object.keys(cambio).length) sincronizar();
+  if (vista !== 'ajustes' || !$('#ajustes')) return j;
+  if (j?.ajustes) $('#ajustes').innerHTML = cuerpoAjustes(j.ajustes);
+  else if (!Object.keys(cambio).length) $('#ajustes').innerHTML = `<p class="vacio">${j ? esc(j.error || FALTA_GOOGLE) : 'Esta parte necesita internet.'}</p>`;
+  return j;
+}
+const paso = (bien, t, x = '') => `<li class="${bien ? 'hecho' : ''}"><strong>${bien ? 'Listo' : 'Falta'}:</strong> ${t}${x ? `<small class="suave">${x}</small>` : ''}</li>`;
+function cuerpoAjustes({ negocio, mp, py }) {
+  const listo = mp.token && !mp.error && mp.caja && mp.activo;
+  return `<section class="grafico"><h2>Tu negocio</h2><form data-f="negocio" class="campos">${campo('negocio', 'Nombre del negocio', negocio, 'maxlength="60" placeholder="Kiosco…"')}<button>Guardar</button></form></section>
+  <section class="grafico"><h2>Mercado Pago</h2><p style="margin:0">${listo ? `El QR está activado${mp.prueba ? ' <strong>en modo de prueba</strong>: no cobra plata real' : ''}.` : 'Con esto aparece el QR con el monto al cobrar.'}</p>
+    <ul class="pasos">${paso(mp.token, 'credencial guardada en Google', mp.token ? '' : 'En Apps Script: Configuración del proyecto > Propiedades de la secuencia de comandos > MP_ACCESS_TOKEN.')}
+      ${mp.token ? paso(!mp.error, mp.error ? 'Mercado Pago no aceptó la credencial' : `cuenta ${esc(mp.cuenta)}${mp.prueba ? ' (de prueba)' : ''}`, esc(mp.error)) : ''}
+      ${mp.token && !mp.error ? paso(mp.caja, 'caja creada en esa cuenta') + paso(mp.activo, 'QR activado') : ''}</ul>
+    ${mp.token && !mp.error && !mp.caja ? `<form data-f="mpDatos" class="campos"><p style="margin:0">Mercado Pago pide la dirección del negocio para crear la caja.</p><div class="par">${campo('calle', 'Calle', mp.calle, 'required')}${campo('numero', 'Número', mp.numero, 'required')}</div>
+      <div class="par">${campo('ciudad', 'Ciudad', mp.ciudad, 'required')}${campo('provincia', 'Provincia', mp.provincia, 'required')}</div>
+      ${campo('lugar', 'Ubicación', mp.lugar, 'required placeholder="-34.6037, -58.3816"')}<small class="suave">En Google Maps, mantené apretado sobre el negocio y copiá los dos números.</small>
+      <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Crear caja y activar el QR</button></form>` : ''}
+    ${mp.token && !mp.error && mp.caja ? `<button class="ancho" data-a="mpActivo" data-v="${mp.activo ? '' : 1}">${mp.activo ? 'Apagar el QR' : 'Activar el QR'}</button>` : ''}</section>
+  <section class="grafico"><h2>PedidosYa <span class="suave">(opcional)</span></h2><p style="margin:0">${py.activo && py.credencial ? 'Vinculado: el stock y los precios se actualizan solos.' : 'Sin vincular. Si tu negocio no vende por PedidosYa, no tenés que hacer nada. Si vende, pedile a tu ejecutivo de cuenta de PedidosYa el acceso para integrar tu sistema.'}</p></section>`;
+}
+
 
 /* ───────────── Eventos ───────────── */
 
-const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M4 7h16v12H4zM8 7V4h8v3M8 12h8M8 15h5', informe: 'M5 20V11M12 20V4M19 20v-6', personas: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .800 3 2.500 3 5.500' };
+const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M4 7h16v12H4zM8 7V4h8v3M8 12h8M8 15h5', informe: 'M5 20V11M12 20V4M19 20v-6', personas: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .800 3 2.500 3 5.500', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5' };
 function verMenu() {
   const hoy = new Date().toDateString(), deben = E.clientes.reduce((s, c) => s + Math.max(0, c.s), 0), dia = E.tickets.filter((t) => t.e === 'Cerrado' && new Date(t.f).toDateString() === hoy).reduce((s, t) => s + t.t, 0);
   const ir = (v, t, d) => `<button data-a="ir" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[v]}"/></svg><span>${t}<small class="num">${d}</small></span></button>`;
-  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act).length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}${E.usuario.admin ? ir('informe', 'Informe', 'Cómo viene el mes') + ir('personas', 'Personas', 'Permisos de tu equipo') : ''}</div><button class="ancho cambiar" data-a="persona">Cambiar de persona</button>`);
+  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act).length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}${E.usuario.admin ? ir('informe', 'Informe', 'Cómo viene el mes') + ir('personas', 'Personas', 'Tu equipo y sus permisos') : ''}${ir('ajustes', 'Ajustes', E.usuario.admin ? 'Perfil, Mercado Pago y PedidosYa' : 'Tu perfil')}</div>`);
 }
 /** Cada venta queda a nombre de quien tiene la clave: antes de cambiar, tiene que estar todo enviado. */
 function cambiarPersona() {
   if (cola.length || qr || sueltos.length || carrito.length) return abrirDlg('Todavía no', `<p>${carrito.length ? 'Cobrá o vaciá el ticket antes de cambiar de persona.' : 'Hay ventas sin enviar. Esperá a que arriba diga “Al día”.'}</p>`);
-  pedir('Cambiar de persona', '<label>Clave de la otra persona<input name="clave" type="password" required autocomplete="off"></label>', 'Entrar', async (f) => {
-    const b = $('#dlg .ppal'), nueva = { ...conexion, clave: f.clave.trim() }, antes = conexion; b.disabled = true;
+  pedir('Cambiar de persona', '<label>Invitación o clave de la otra persona<input name="clave" type="password" required autocomplete="off"></label>', 'Entrar', async (f) => {
+    const b = $('#dlg .ppal'), nueva = leerInvitacion(f.clave) || { ...conexion, clave: f.clave.trim() }, antes = conexion; b.disabled = true;
     let j; conexion = nueva;
     try { j = await llamar({ ops: [] }); } catch { /* se avisa abajo */ }
     if (!j?.ok) { conexion = antes; b.disabled = false; return falla(j?.auth === false ? 'Esa clave no es correcta.' : 'No pude conectar. Probá de nuevo.'); }
@@ -743,6 +796,12 @@ function cambiarPersona() {
 const A = {
   menu: verMenu, prender: mirarCaja, persona: cambiarPersona, ventaMano,
   mes: (b) => { const d = new Date(+mesInforme.slice(0, 4), +mesInforme.slice(5) - 1 + +b.dataset.d, 1); mesInforme = mesDe(d); pintar(); },
+  personaNueva: () => pedir('Agregar una persona', campo('nombre', 'Nombre', '', 'required maxlength="40"') + '<p class="suave" style="margin:0">Entra como empleado. Después le mandás la invitación.</p>', 'Crear invitación', (f) => { $('#dlg .ppal').disabled = true; traerPersonas({ nuevo: f.nombre.trim() }); }),
+  invitar: (b) => { if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = 'Se desconecta su teléfono actual. ¿Seguir?'; return; } b.disabled = true; traerPersonas({ id: b.dataset.id, invitar: true }); },
+  quitarPersona: (b) => { if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = 'Tocá otra vez para quitar'; return; } b.disabled = true; traerPersonas({ id: b.dataset.id, quitar: true }); },
+  compartirInv: () => navigator.share({ text: mensajeInvitacion }).catch(() => {}),
+  copiarInv: () => navigator.clipboard.writeText(mensajeInvitacion).then(() => avisar('Copiado'), () => avisar('No se pudo copiar. Mantené apretado el código.')),
+  mpActivo: (b) => { b.disabled = true; traerAjustes({ mpActivo: !!b.dataset.v }).then((j) => { if (!j?.ajustes) { b.disabled = false; avisar(j?.error || 'No pude conectar.'); } }); },
   parte: (b) => { parteInforme = b.dataset.v; pintar(); },
   filtroReg: (b) => { filtroReg = b.dataset.v; $('#informe').innerHTML = cuerpoParte(datosInforme[parteInforme + mesInforme]); },
   barra: (b) => { const g = b.closest('.grafico'); g.querySelectorAll('.elegida').forEach((x) => x.classList.remove('elegida')); b.classList.add('elegida'); g.querySelector('.lectura').innerHTML = `<strong class="num">${pesos(+b.dataset.v)}</strong> <span>${esc(b.dataset.t)}</span>`; },
@@ -788,15 +847,30 @@ const A = {
 };
 const F = {
   async conectar(f, form) {
+    const inv = leerInvitacion(f.codigo);
+    if (!inv && f.codigo.trim()) return falla('No encontré el código. Copiá la invitación completa, desde CAJA hasta el final.');
+    if (inv) Object.assign(f, inv); else if (!f.url.trim() || !f.clave.trim()) return falla('Pegá la invitación para entrar.');
     let u; try { u = new URL(f.url.trim()); } catch { return falla('La dirección no es válida.'); }
     if (u.protocol !== 'https:' && u.hostname !== 'localhost') return falla('La dirección tiene que empezar con https.');
     const b = form.querySelector('.ppal'); b.disabled = true; b.textContent = 'Conectando…';
     conexion = { url: u.href, clave: f.clave.trim() }; await sincronizar();
-    if (problema) { const p = problema; conexion = null; pintar(); return falla(p === 'Clave rechazada' ? 'Esa clave no es correcta.' : 'No pude conectar. Revisá la dirección e internet.'); }
+    if (problema) { const p = problema; conexion = null; pintar(); return falla(p === 'Clave rechazada' ? 'Esa invitación o clave ya no sirve. Pedí una nueva.' : 'No pude conectar. Revisá la dirección e internet.'); }
     mem.poner('conexion', conexion); navigator.storage?.persist?.(); pintar();
   },
   pedir: (f) => alEnviar.pedir(f),
   cobrar: finalizar, mano: guardarMano,
+  async perfil(f, form) {
+    if (cola.length) return avisar('Esperá a que arriba diga “Al día”.');
+    const b = form.querySelector('button'); b.disabled = true; let j; try { j = await llamar({ perfil: { nombre: f.nombre } }); } catch { /* se avisa abajo */ }
+    b.disabled = false; if (!j?.perfil) return avisar(j?.error || (j ? FALTA_GOOGLE : 'No pude conectar.'));
+    base.usuario.n = j.perfil.n; rearmar(); sincronizar(); avisar('Nombre guardado');
+  },
+  async negocio(f, form) { form.querySelector('button').disabled = true; const j = await traerAjustes({ negocio: f.negocio.trim() }); if (j?.ajustes) avisar('Nombre guardado'); else { form.querySelector('button').disabled = false; avisar(j?.error || 'No pude conectar.'); } },
+  async mpDatos(f, form) {
+    const b = form.querySelector('.ppal'), t = b.textContent; b.disabled = true; b.textContent = 'Creando la caja…';
+    const j = await traerAjustes({ mpDatos: f }); if (j?.ajustes) return avisar('QR activado');
+    b.disabled = false; b.textContent = t; const p = form.querySelector('#falla'); p.hidden = false; p.textContent = j?.error || 'No pude conectar. Probá de nuevo.';
+  },
   producto: guardarProducto,
   pago(f, form) {
     const m = leerNum(f.monto), id = form.dataset.id; if (!(m > 0)) return falla('Escribí cuánto paga.');
