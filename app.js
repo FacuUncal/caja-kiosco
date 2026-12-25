@@ -39,7 +39,7 @@ if (pendiente && Date.now() - pendiente.f > 12 * 3600e3) pendiente = null;
 function dejarPendiente() { pendiente = null; mem.poner('pendiente', null); }
 let sueltos = mem.leer('sueltos', []);        // QR abandonados sin poder cancelarlos
 let E = VACIO, prod = {}, cli = {};           // lo que se ve: base + cola
-let vista = 'vender', busca = '', enviando = false, problema = '';
+let vista = 'vender', busca = '', enviando = false, problema = '', detalleError = '';
 
 function rearmar() {
   E = structuredClone(base); E.sinReg ||= [];
@@ -120,7 +120,8 @@ async function sincronizar() {
   const ops = cola.slice(0, 50);
   try {
     const j = await llamar({ ops });
-    if (!j.ok) { problema = j.auth === false ? 'Clave rechazada' : 'Error de Google'; console.error(j.error); }
+    if (!j.ok) { problema = j.auth === false ? 'Clave rechazada' : 'Error de Google'; detalleError = String(j.error || ''); console.error(j.error); }
+    else if (j.productos.some((p) => !p.id)) { problema = 'Error de Google'; detalleError = 'La planilla tiene productos sin ID. Hay que actualizar el código de Google.'; }
     else {
       problema = '';
       const fin = {};
@@ -336,7 +337,7 @@ function elegirProducto(titulo, fn, filtro) {
 /* ───────────── Vender ───────────── */
 
 function sumar(id, cuantos = 1, cod = '') {
-  const p = prod[id]; if (!p) return;
+  const p = prod[id]; if (!p) return avisar('No encontré ese producto. Tocá “Al día” para actualizar.');
   if (p.pl || !p.pr) return pedir(p.n, campo('precio', 'Precio', '', DEC + ' required'), 'Agregar', (f) => {
     const n = leerNum(f.precio); if (!(n > 0)) return falla('Escribí un precio mayor que cero.');
     agregarLinea({ id, desc: p.n, cant: 1, precio: n, libre: true, cod }); cerrar(); limpiarBusqueda();
@@ -620,6 +621,7 @@ function vAvisos() {
 
 let edita = null;
 function editarProducto(id, codigo = '', nombre = '', conocido = false, precio = '', aviso = '') {
+  if (id !== null && !prod[id]) return avisar('No encontré ese producto. Tocá “Al día” para actualizar.'); // nunca abrir uno nuevo en su lugar
   const p = prod[id], n = !p, x = p || { n: nombre, cb: codigo, cat: '', pr: precio, de: '', ue: '', act: true }, adm = E.usuario.admin;
   edita = { id: id || nuevoId('P'), nuevo: n, de: x.de, aviso };
   const cats = [...new Set(E.productos.map((q) => q.cat).filter(Boolean))].sort();
@@ -883,7 +885,7 @@ const A = {
   manoQuitar: (b) => { mano.items.splice(b.dataset.i, 1); pintarManoItems(); },
   ir: (b) => { if ($('#dlg').open) cerrar(); vista = b.dataset.v; busca = ''; verEliminados = false; pintar(); $('#vista').scrollTop = 0; },
   cerrar, cerrarCam: () => $('#cam').close(),
-  estado: () => { if (rechazos.length) { vista = 'ventas'; busca = ''; pintar(); } else { $('#estado').textContent = 'Actualizando…'; sincronizar(); } },
+  estado: () => { if (problema === 'Error de Google' && detalleError) { abrirDlg('Google no pudo responder', `<p>${esc(detalleError)}</p>`); sincronizar(); } else if (rechazos.length) { vista = 'ventas'; busca = ''; pintar(); } else { $('#estado').textContent = 'Actualizando…'; sincronizar(); } },
   sumar: (b) => sumar(b.dataset.id), varios,
   escanear: () => escanear(codigoLeido),
   reintentarQR: crearQR, cancelarQR, soltarQR,
