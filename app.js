@@ -224,7 +224,7 @@ function vVentas() {
   const por = (k) => Object.entries(dia.reduce((o, t) => { o[t[k]] = (o[t[k]] || 0) + t.t; return o; }, {})).map(([n, v]) => `<dt>${esc(n)}</dt><dd class="num">${pesos(v)}</dd>`).join('');
   return `${rechazos.map((r, i) => `<div class="alerta"><strong>No se pudo registrar: ${esc(r.op.tipo)}</strong><br>${esc(r.error)}
       ${r.op.datos?.items ? '<br>' + esc(r.op.datos.items.map((x) => cifra(x.cant) + ' × ' + x.desc).join(', ')) : ''}<br><button data-a="descartar" data-i="${i}">Quitar aviso</button></div>`).join('')}
-    <div class="fila entre"><h1>Hoy: <span class="num">${pesos(dia.reduce((s, t) => s + t.t, 0))}</span></h1>${E.usuario.admin ? '<button data-a="ventaMano">Agregar venta</button>' : ''}</div>
+    <div class="fila entre"><h1>Hoy: <span class="num">${pesos(dia.reduce((s, t) => s + t.t, 0))}</span></h1><button data-a="ventaMano">Agregar venta</button></div>
     ${dia.length ? `<dl class="resumen">${por('m')}</dl><h2>Por vendedor</h2><dl class="resumen">${por('v')}</dl>` : ''}
     <h2>Últimas ventas</h2>
     ${l.length ? `<ul class="lista">${l.slice(0, 80).map((t) => `<li><button class="item" data-a="ticket" data-id="${esc(t.id)}"><span class="${t.e === 'Anulado' ? 'anulado' : ''}">
