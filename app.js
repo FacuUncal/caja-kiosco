@@ -160,8 +160,8 @@ function pintar() {
   $('#volver').hidden = lector; $('#menu').hidden = !lector;
   $('#cobro').hidden = !lector || !carrito.length;
   if (!dentro) { Escaner.parar(); $('#vista').innerHTML = vConectar(); return; }
-  $('#vista').innerHTML = { vender: vVender, productos: vProductos, ventas: vVentas, informe: vInforme, personas: vPersonas, ajustes: vAjustes, perfil: vPerfil, cuentas: vCuentas, calendario: vCalendario, avisos: vAvisos }[vista]();
-  const sube = vista === 'calendario' && calDe ? 'personas' : ['perfil', 'personas', 'cuentas'].includes(vista) && E.usuario.admin ? 'ajustes' : 'vender';
+  $('#vista').innerHTML = { vender: vVender, productos: vProductos, ventas: vVentas, informe: vInforme, personas: vPersonas, ajustes: vAjustes, perfil: vPerfil, cuentas: vCuentas, funciones: vFunciones, fiados: vFiados, calendario: vCalendario, avisos: vAvisos }[vista]();
+  const sube = vista === 'calendario' && calDe ? 'personas' : ['perfil', 'personas', 'cuentas', 'funciones'].includes(vista) && E.usuario.admin ? 'ajustes' : 'vender';
   $('#volver').dataset.v = sube; $('#volver').lastChild.textContent = { vender: 'Lector', ajustes: 'Ajustes', personas: 'Personas' }[sube];
   if (vista === 'informe') traerInforme(); else if (vista === 'personas') traerPersonas(); else if (vista === 'cuentas') traerAjustes(); else if (vista === 'calendario') traerCalendario(); else if (vista === 'avisos') marcarLeidos();
   pintarLista(); pintarEstado();
@@ -210,6 +210,9 @@ const vVender = () => `<div class="fila"><input id="busca" type="search" placeho
 const vProductos = () => `<div class="fila entre" style="margin-bottom:12px"><h1>Productos</h1><button data-a="nuevoProducto">Agregar</button></div>
   ${buscador('Buscar producto')}<ul class="lista" id="lista"></ul><button class="vaciar" id="eliminados" data-a="eliminados" hidden></button>`;
 
+/** Se pueden sacar desde Ajustes. Si quedó gente debiendo, el dueño los sigue viendo hasta cobrar todo. */
+const fia = () => E.cfg.fia !== false, medios = () => ['Efectivo', 'Mercado Pago', ...(fia() ? ['Fiado'] : [])];
+const verFiados = () => fia() || (E.usuario.admin && E.clientes.some((c) => c.s > 0));
 function vFiados() {
   const l = [...E.clientes].sort((a, b) => b.s - a.s || a.n.localeCompare(b.n)), t = l.reduce((s, c) => s + Math.max(0, c.s), 0);
   return `<div class="fila entre"><h1>Fiados</h1><button data-a="nuevoCliente">Agregar cliente</button></div>
@@ -319,10 +322,10 @@ $('#dlg').addEventListener('close', () => {
 $('#dlg').addEventListener('cancel', (e) => { if (qr) e.preventDefault(); });
 
 let relojAviso;
-function avisar(t, deshacer) {
+function avisar(t, deshacer, dura = 2600) {
   const a = $('#aviso'); a.textContent = t; a.classList.add('ver'); a.classList.toggle('boton', !!deshacer);
   if (deshacer) { const b = document.createElement('button'); b.textContent = 'Deshacer'; b.onclick = () => { a.classList.remove('ver', 'boton'); deshacer(); }; a.append(b); }
-  clearTimeout(relojAviso); relojAviso = setTimeout(() => a.classList.remove('ver', 'boton'), deshacer ? 6000 : 2600);
+  clearTimeout(relojAviso); relojAviso = setTimeout(() => a.classList.remove('ver', 'boton'), deshacer ? 6000 : dura);
 }
 
 const alEnviar = {};
@@ -373,7 +376,7 @@ const itemsCobro = () => carrito.map((x) => ({ id: x.id, desc: x.desc, cant: x.c
 function pintarCobro() {
   const cs = [...E.clientes].sort((a, b) => a.n.localeCompare(b.n)), mp = cobro.metodo === 'Mercado Pago';
   abrirDlg('Cobrar', `<p class="cartel total">${pesos(total())}</p><form data-f="cobrar">
-    ${seg('metodo', 'Paga con', ['Efectivo', 'Mercado Pago', 'Fiado'], cobro.metodo)}
+    ${seg('metodo', 'Paga con', medios(), cobro.metodo)}
     ${mp && !E.cfg.mpa ? `<p class="nota">El QR con el monto todavía no está activado${E.usuario.admin ? ': se activa en Menú > Ajustes' : ''}. Cobrá con el QR o alias de siempre y después finalizá.</p>` : ''}
     ${cobro.metodo === 'Fiado' ? `<label>Cliente<select name="cliente"><option value="">Elegí un cliente</option>${cs.map((c) => `<option value="${esc(c.id)}" ${c.id === cobro.cliente ? 'selected' : ''}>${esc(c.n)} (${c.s < 0 ? 'a favor ' + pesos(-c.s) : 'debe ' + pesos(c.s)})</option>`).join('')}</select></label>
       <button type="button" data-a="clienteEnCobro">Cliente nuevo</button>` : ''}
@@ -382,6 +385,7 @@ function pintarCobro() {
 }
 function finalizar() {
   const metodo = cobro.metodo;
+  if (!medios().includes(metodo)) return falla('Los fiados están desactivados.');
   if (metodo === 'Fiado' && !cli[cobro.cliente]) return falla('Elegí a quién le fiás.');
   const items = itemsCobro(), t = total();
   if (metodo === 'Mercado Pago' && E.cfg.mpa) return cobrarConQR(items, t);
@@ -397,11 +401,12 @@ const paraCampo = (f) => { const d = new Date(f); return new Date(d - d.getTimez
 const conComa = (n) => String(n || '').replace('.', ',');
 function ventaMano() {
   mano ||= { f: '', items: [], metodo: 'Efectivo', cliente: '' };
+  if (!medios().includes(mano.metodo)) mano.metodo = 'Efectivo';
   abrirDlg('Agregar venta', `<form data-f="mano">
     <label>Cuándo fue<input name="f" type="datetime-local" required value="${mano.f || paraCampo(Date.now())}"></label>
     <label>Qué se vendió<input id="manoBusca" type="search" placeholder="Escribí el producto" autocomplete="off" enterkeyhint="search"></label>
     <ul class="lista" id="manoLista"></ul><div id="manoItems"></div>
-    ${seg('metodo', 'Pagó con', ['Efectivo', 'Mercado Pago', 'Fiado'], mano.metodo)}
+    ${seg('metodo', 'Pagó con', medios(), mano.metodo)}
     <label id="manoCliente" ${mano.metodo === 'Fiado' ? '' : 'hidden'}>Cliente<select name="cli"><option value="">Elegí un cliente</option>${[...E.clientes].sort((a, b) => a.n.localeCompare(b.n)).map((c) => `<option value="${esc(c.id)}" ${c.id === mano.cliente ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select></label>
     <p class="suave" style="margin:0">Descuenta el stock de los productos cargados.</p>
     <p id="falla" class="mal" role="alert" hidden></p><button class="ppal" id="manoGuardar"></button></form>`);
@@ -750,7 +755,8 @@ const nombreMes = (m, corto) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toL
 const FALTA_GOOGLE = 'Falta actualizar el código en Google para usar esta parte.';
 const vInforme = () => {
   mesInforme ||= mesDe(new Date());
-  const partes = `<div class="seg partes">${['El mes', 'Fiados', 'Registro'].map((p) => `<button data-a="parte" data-v="${p}" aria-pressed="${p === parteInforme}">${p}</button>`).join('')}</div>`;
+  if (parteInforme === 'Fiados' && !verFiados()) parteInforme = 'El mes';
+  const partes = `<div class="seg partes">${['El mes', ...(verFiados() ? ['Fiados'] : []), 'Registro'].map((p) => `<button data-a="parte" data-v="${p}" aria-pressed="${p === parteInforme}">${p}</button>`).join('')}</div>`;
   if (parteInforme === 'Fiados') return partes + vFiados();
   return `${partes}<div class="fila entre mes"><button data-a="mes" data-d="-1" aria-label="Mes anterior">‹</button><h1>${nombreMes(mesInforme)}</h1><button data-a="mes" data-d="1" aria-label="Mes siguiente" ${mesInforme >= mesDe(new Date()) ? 'disabled' : ''}>›</button></div>
     <div id="informe">${datosInforme[parteInforme + mesInforme] ? cuerpoParte(datosInforme[parteInforme + mesInforme]) : `<p class="vacio">${parteInforme === 'El mes' ? 'Sumando las ventas…' : 'Buscando los cambios…'}</p>`}</div>`;
@@ -838,9 +844,12 @@ function verInvitacion({ id, n, clave }) {
 
 /* ───────────── Ajustes ───────────── */
 
-const ICO = { calendario: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', perfil: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 3.500-6 8-6s8 2 8 6', cuentas: 'M3 6h18v12H3zM3 10h18M7 15h4', avisos: 'M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4', productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M4 7h16v12H4zM8 7V4h8v3M8 12h8M8 15h5', informe: 'M5 20V11M12 20V4M19 20v-6', personas: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .800 3 2.500 3 5.500', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5' };
+const ICO = { funciones: 'M4 8h10M18 8h2M4 16h2M10 16h10M14 8a2 2 0 104 0 2 2 0 00-4 0M6 16a2 2 0 104 0 2 2 0 00-4 0', calendario: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', perfil: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 3.500-6 8-6s8 2 8 6', cuentas: 'M3 6h18v12H3zM3 10h18M7 15h4', avisos: 'M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4', productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M4 7h16v12H4zM8 7V4h8v3M8 12h8M8 15h5', informe: 'M5 20V11M12 20V4M19 20v-6', personas: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .800 3 2.500 3 5.500', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5' };
 const boton = (a, v, t, d) => `<button data-a="${a}" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[v]}"/></svg><span>${t}<small>${d}</small></span></button>`;
-const vAjustes = () => !E.usuario.admin ? vPerfil() : `<h1>Ajustes</h1><div class="menu claro">${boton('ir', 'perfil', 'Perfil', 'Tu nombre y el de tu negocio')}${boton('ir', 'personas', 'Personas', 'Tu equipo, permisos y horarios')}${boton('ir', 'cuentas', 'Cuentas', 'Mercado Pago y PedidosYa')}</div>`;
+const vAjustes = () => !E.usuario.admin ? vPerfil() : `<h1>Ajustes</h1><div class="menu claro">${boton('ir', 'perfil', 'Perfil', 'Tu nombre y el de tu negocio')}${boton('ir', 'personas', 'Personas', 'Tu equipo, permisos y horarios')}${boton('ir', 'cuentas', 'Cuentas', 'Mercado Pago y PedidosYa')}${boton('ir', 'funciones', 'Funciones', 'Qué partes de la app se usan')}</div>`;
+const vFunciones = () => { const deben = E.clientes.reduce((s, c) => s + Math.max(0, c.s), 0); return `<h1>Funciones</h1><p>Sacá lo que tu negocio no usa. No se borra nada y lo podés volver a poner.</p>
+  <section class="grafico"><h2>Fiados</h2><p style="margin:0 0 12px">${fia() ? 'Activado: se puede vender fiado y anotar lo que pagan.' : 'Desactivado: nadie puede vender fiado.'}${!fia() && deben ? ` Todavía te deben ${pesos(deben)}: lo cobrás en Informe > Fiados.` : ''}</p>
+    <button class="ancho" data-a="fiados" data-v="${fia() ? '' : 1}">${fia() ? 'Sacar los fiados' : 'Volver a poner los fiados'}</button></section>`; };
 const vPerfil = () => `<h1>${E.usuario.admin ? 'Perfil' : 'Ajustes'}</h1>
   <section class="grafico"><h2>Tu perfil</h2><form data-f="perfil" class="campos">${campo('nombre', 'Tu nombre', E.usuario.n, 'required maxlength="40"')}<button>Guardar</button></form></section>
   ${E.usuario.admin ? `<section class="grafico"><h2>Tu negocio</h2><form data-f="negocio" class="campos">${campo('negocio', 'Nombre del negocio', E.cfg.neg || '', 'maxlength="60" placeholder="Kiosco…"')}<button>Guardar</button></form></section>` : ''}
@@ -880,7 +889,7 @@ function cuerpoAjustes({ mp, py }) {
 function verMenu() {
   const hoy = new Date().toDateString(), dia = E.tickets.filter((t) => t.e === 'Cerrado' && new Date(t.f).toDateString() === hoy).reduce((s, t) => s + t.t, 0), n = pendientes(), adm = E.usuario.admin;
   const ir = (v, t, d) => boton('ir', v, t, d);
-  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act && !p.de).length)} cargados`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}${ir('avisos', 'Notificaciones', n ? `${cifra(n)} ${n === 1 ? 'pendiente' : 'pendientes'}` : 'Nada pendiente')}${adm ? ir('informe', 'Informe', 'El mes, fiados y registro') : ir('calendario', 'Calendario', 'Tus horarios y asistencia')}${ir('ajustes', 'Ajustes', adm ? 'Perfil, personas y cuentas' : 'Tu perfil')}</div>`);
+  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act && !p.de).length)} cargados`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}${!adm && fia() ? ir('fiados', 'Fiados', 'Anotar y cobrar') : ''}${ir('avisos', 'Notificaciones', n ? `${cifra(n)} ${n === 1 ? 'pendiente' : 'pendientes'}` : 'Nada pendiente')}${adm ? ir('informe', 'Informe', verFiados() ? 'El mes, fiados y registro' : 'El mes y registro') : ir('calendario', 'Calendario', 'Tus horarios y asistencia')}${ir('ajustes', 'Ajustes', adm ? 'Perfil, personas, cuentas y funciones' : 'Tu perfil')}</div>`);
 }
 const CODIGO = '<label>Invitación o clave<textarea name="codigo" rows="3" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="CAJA…"></textarea></label>';
 /** Cada venta queda a nombre de quien tiene la clave: antes de cambiar, tiene que estar todo enviado. */
@@ -912,11 +921,12 @@ const turnoLindo = (t) => t.split(',').map((x) => x.replace('-', ' a ')).join(' 
 const SEMANA = [[1, 'Lunes'], [2, 'Martes'], [3, 'Miércoles'], [4, 'Jueves'], [5, 'Viernes'], [6, 'Sábado'], [0, 'Domingo']];
 const ESTADOS = { bien: ['✓', 'Cumplido'], parcial: ['½', 'Cumplido en parte'], falta: ['✕', 'Faltó'], curso: ['', 'Hoy'], futuro: ['', 'Le toca trabajar'], libre: ['', 'Sin turno'] };
 const claveCal = () => calDe + '|' + calMes;
+const cartelFicha = (x) => `${x.q === 'entra' ? 'Entrada' : 'Salida'} marcada a las ${horaDeAr(x.f)} hs el día ${new Date(x.f).toLocaleDateString('es-AR', { timeZone: AR, day: '2-digit', month: '2-digit', year: 'numeric' })}`;
 function vCalendario() {
   calMes ||= hoyAr().slice(0, 7);
   const r = calDatos[claveCal()] || (!calDe && mem.leer('cal', null)?.mes === calMes && mem.leer('cal', null)), fi = E.propio.ficha, adentro = fi?.q === 'entra' && Date.now() - fi.f < 16 * 3600e3;
   return `${calDe ? `<div class="fila entre"><h1 id="calNombre">${esc(r?.n || 'Horario')}</h1><button data-a="semana" ${r ? '' : 'disabled'}>Cambiar horario</button></div>`
-    : `<h1>Calendario</h1><section class="ficha"><p>${adentro ? `Llegaste a las <strong>${horaDeAr(fi.f)}</strong>` : 'Marcá cuando llegás al negocio y cuando te vas.'}</p><button class="ppal" data-a="fichar" data-v="${adentro ? 'sale' : 'entra'}">${adentro ? 'Me voy' : 'Llegué'}</button></section>`}
+    : `<h1>Calendario</h1><section class="ficha"><p>${fi ? cartelFicha(fi) : 'Marcá cuando llegás al negocio y cuando te vas.'}</p><button class="ppal" data-a="fichar" data-v="${adentro ? 'sale' : 'entra'}">${adentro ? 'Marcar salida' : 'Marcar entrada'}</button></section>`}
     <div class="fila entre mes"><button data-a="mesCal" data-d="-1" aria-label="Mes anterior">‹</button><h2>${nombreMes(calMes)}</h2><button data-a="mesCal" data-d="1" aria-label="Mes siguiente">›</button></div>
     <div id="cal">${r ? cuerpoCal(r) : '<p class="vacio">Buscando…</p>'}</div>`;
 }
@@ -978,6 +988,11 @@ const A = {
   quitarPersona: (b) => { if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = 'Tocá otra vez para quitar'; return; } b.disabled = true; traerPersonas({ id: b.dataset.id, quitar: true }); },
   compartirInv: () => navigator.share({ text: mensajeInvitacion }).catch(() => {}),
   copiarInv: () => navigator.clipboard.writeText(mensajeInvitacion).then(() => avisar('Copiado'), () => avisar('No se pudo copiar. Mantené apretado el código.')),
+  fiados: async (b) => {
+    b.disabled = true; let j; try { j = await llamar({ ajustes: { fiados: !!b.dataset.v } }); } catch { /* se avisa abajo */ }
+    if (typeof j?.fiados !== 'boolean') { b.disabled = false; return avisar(j ? j.error || FALTA_GOOGLE : 'Esta parte necesita internet.'); }
+    base.cfg.fia = j.fiados; mem.poner('base', base); rearmar(); pintar(); avisar(j.fiados ? 'Fiados activados' : 'Fiados desactivados'); sincronizar();
+  },
   mpActivo: (b) => { b.disabled = true; traerAjustes({ mpActivo: !!b.dataset.v }).then((j) => { if (!j?.ajustes) { b.disabled = false; avisar(j?.error || 'No pude conectar.'); } }); },
   parte: (b) => { parteInforme = b.dataset.v; pintar(); },
   filtroReg: (b) => { filtroReg = b.dataset.v; $('#informe').innerHTML = cuerpoParte(datosInforme[parteInforme + mesInforme]); },
@@ -993,7 +1008,7 @@ const A = {
   dia: (b) => { calDia = b.dataset.v; const r = calDatos[claveCal()] || mem.leer('cal', null); $('#cal').innerHTML = cuerpoCal(r); },
   semana: verSemana, cambiarDia: (b) => verDia(b.dataset.v),
   copiarLunes: (b) => { const f = b.closest('form').elements; for (const i of [2, 3, 4, 5, 6, 0]) for (const x of 'abcd') f[`d${i}${x}`].value = f['d1' + x].value; b.closest('form').querySelectorAll('details').forEach((d) => { d.open = !!f.d1c.value; }); },
-  fichar: (b) => { if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = b.dataset.v === 'entra' ? 'Tocá otra vez: llegué' : 'Tocá otra vez: me voy'; return; } if (registrar('ficha', { que: b.dataset.v }, nuevoId('FI'))) { rehacerCal = true; pintar(); avisar(b.dataset.v === 'entra' ? 'Llegada marcada' : 'Salida marcada'); } },
+  fichar: (b) => { if (!b.dataset.seguro) { b.dataset.seguro = 1; b.textContent = `Confirmar ${b.dataset.v === 'entra' ? 'entrada' : 'salida'}`; return; } if (registrar('ficha', { que: b.dataset.v }, nuevoId('FI'))) { rehacerCal = true; pintar(); avisar(cartelFicha(E.propio.ficha), null, 7000); } },
   ir: (b) => { if ($('#dlg').open) cerrar(); if (b.dataset.v === 'calendario') { calDe = ''; calMes = ''; calDia = ''; } vista = b.dataset.v; busca = ''; verEliminados = false; pintar(); $('#vista').scrollTop = 0; },
   cerrar, cerrarCam: () => $('#cam').close(),
   estado: () => { if (problema === 'Clave rechazada') reentrar(); else if (problema === 'Error de Google' && detalleError) { abrirDlg('Google no pudo responder', `<p>${esc(detalleError)}</p>`); sincronizar(); } else if (rechazos.length) { vista = 'ventas'; busca = ''; pintar(); } else { $('#estado').textContent = 'Actualizando…'; sincronizar(); } },
