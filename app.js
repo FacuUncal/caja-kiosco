@@ -148,13 +148,15 @@ function pintar() {
   $('#volver').hidden = lector; $('#menu').hidden = !lector;
   $('#cobro').hidden = !lector || !carrito.length;
   if (!dentro) { Escaner.parar(); $('#vista').innerHTML = vConectar(); return; }
-  $('#vista').innerHTML = { vender: vVender, productos: vProductos, fiados: vFiados, ventas: vVentas }[vista]();
+  $('#vista').innerHTML = { vender: vVender, productos: vProductos, fiados: vFiados, ventas: vVentas, informe: vInforme, personas: vPersonas }[vista]();
+  if (vista === 'informe') traerInforme(); else if (vista === 'personas') traerPersonas();
   pintarLista(); pintarEstado();
   if (lector) mirarCaja(); else if (!$('#cam').open) Escaner.parar();
 }
 
 /** Repinta sin perder lo que se está escribiendo. */
 function refrescar() {
+  if (vista === 'informe' || vista === 'personas') return pintarEstado();
   if (!$('#busca')) return pintar();
   pintarLista(); pintarEstado();
   if (vista === 'vender') pintarCarrito();
@@ -224,8 +226,9 @@ const itemProd = (p, a) => `<li><button class="item" data-a="${a}" data-id="${es
 /** Resultados para vender. Si no existe, se puede dar de alta con ese nombre y queda en el ticket. */
 const paraVender = (q) => buscar(q, (p) => p.act).slice(0, 30).map((p) => itemProd(p, 'sumar')).join('')
   || `<li><button class="item" data-a="nuevoProducto" data-n="${esc(q.trim())}"><span>Agregar “${esc(q.trim())}”<small>No está cargado: poné el precio y sigue en el ticket</small></span></button></li>`;
-/** Fila de Productos. El administrador la desliza a la izquierda para eliminar. */
-const filaProd = (p) => !E.usuario.admin ? itemProd(p, 'producto')
+/** Fila de Productos. El administrador, o quien tenga permiso, la desliza a la izquierda para eliminar. */
+const puedeEliminar = () => E.usuario.elim ?? E.usuario.admin;
+const filaProd = (p) => !puedeEliminar() ? itemProd(p, 'producto')
   : itemProd(p, 'producto').replace('<li>', '<li class="desliza">').replace('</li>', `<button class="borrar" data-a="eliminar" data-id="${esc(p.id)}" aria-label="Eliminar ${esc(p.n)}">Eliminar</button></li>`);
 let verEliminados = false;
 function pintarLista() {
@@ -239,7 +242,7 @@ function pintarLista() {
   } else {
     const fuera = E.productos.filter((p) => !p.act).length, l = buscar(busca, (p) => p.act !== verEliminados);
     if (verEliminados && !fuera) { verEliminados = false; return pintarLista(); }
-    $('#eliminados').hidden = !fuera; $('#eliminados').textContent = verEliminados ? 'Volver a los productos' : `Ver eliminados (${fuera})`;
+    $('#eliminados').hidden = !fuera || !puedeEliminar(); $('#eliminados').textContent = verEliminados ? 'Volver a los productos' : `Ver eliminados (${fuera})`;
     ul.innerHTML = l.slice(0, 100).map((p) => verEliminados ? itemProd(p, 'recuperar').replace('<span class="num">', '<span class="num recupera">Recuperar</span><span hidden>') : filaProd(p)).join('') || `<li><p class="vacio">${busca ? 'No hay productos con ese nombre.' : 'Todavía no hay productos.'}</p></li>`;
     if (l.length > 100) ul.insertAdjacentHTML('beforeend', `<li><p class="vacio">Hay ${l.length - 100} más. Escribí para encontrarlos.</p></li>`);
   }
@@ -519,7 +522,7 @@ function codigoLeido(c) {
   const p = porCodigo(c);
   if (vista === 'productos') { $('#cam').close(); return p ? editarProducto(p.id) : codigoNuevo(c); }
   if (!p) return codigoNuevo(c);
-  if (!p.act) return avisar(`${p.n} está eliminado. Se recupera desde Productos.`);
+  if (!p.act) return avisar(`${p.n} está eliminado. ${puedeEliminar() ? 'Se recupera desde Productos.' : 'Lo puede recuperar el administrador.'}`);
   sumar(p.id);
   $('#vista').scrollTop = 0;
 }
@@ -558,7 +561,7 @@ function editarProducto(id, codigo = '', nombre = '', conocido = false) {
     ${adm ? `<h2 style="margin:0">Solo administrador</h2><div class="par">${campo('co', 'Costo de compra', x.co || '', DEC)}${E.cfg.pya ? campo('sku', 'SKU en PedidosYa', x.sku || '') : ''}</div>
       <div>${E.cfg.pya ? tilde('pub', 'Publicar en PedidosYa' + (x.py ? ` a ${pesos(x.py)}` : ''), x.pub) : ''}</div>` : ''}
     <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Guardar</button>
-    ${adm && !n && x.act ? `<button type="button" class="peligro" data-a="eliminar" data-id="${esc(id)}">Eliminar producto</button>` : ''}</form>`);
+    ${puedeEliminar() && !n && x.act ? `<button type="button" class="peligro" data-a="eliminar" data-id="${esc(id)}">Eliminar producto</button>` : ''}</form>`);
 }
 /** Eliminar lo saca de la venta y de las listas, pero queda en la planilla: las ventas viejas lo siguen nombrando y se puede recuperar. */
 function activar(id, act) {
@@ -631,13 +634,72 @@ function verTicket(id) {
     <p class="total" style="margin:16px 0">${pesos(t.t)}</p>${puede && t.m === 'Mercado Pago' ? '<p>Anular corrige el stock, pero no devuelve la plata: eso se hace desde Mercado Pago.</p>' : ''}${puede ? `<button class="peligro ancho" data-a="anular" data-id="${esc(id)}">Anular venta</button>` : ''}`);
 }
 
+/* ───────────── Informe del mes y personas (solo administrador) ───────────── */
+
+let mesInforme = '', datosInforme = {};
+const mesDe = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const nombreMes = (m, corto) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString('es-AR', corto ? { month: 'short' } : { month: 'long', year: 'numeric' });
+const FALTA_GOOGLE = 'Falta actualizar el código en Google para usar esta parte.';
+const vInforme = () => {
+  mesInforme ||= mesDe(new Date());
+  return `<div class="fila entre mes"><button data-a="mes" data-d="-1" aria-label="Mes anterior">‹</button><h1>${nombreMes(mesInforme)}</h1><button data-a="mes" data-d="1" aria-label="Mes siguiente" ${mesInforme >= mesDe(new Date()) ? 'disabled' : ''}>›</button></div>
+    <div id="informe">${datosInforme[mesInforme] ? cuerpoInforme(datosInforme[mesInforme]) : '<p class="vacio">Sumando las ventas…</p>'}</div>`;
+};
+async function traerInforme() {
+  const m = mesInforme; let j, html;
+  try { j = await llamar({ informe: m }); } catch { /* se avisa abajo */ }
+  if (vista !== 'informe' || m !== mesInforme || !$('#informe')) return;
+  if (j?.informe) { datosInforme[m] = j.informe; html = cuerpoInforme(j.informe); }
+  else if (datosInforme[m]) return avisar('Sin conexión: es el último informe que se pudo traer.');
+  else html = `<p class="vacio">${j ? esc(j.error || FALTA_GOOGLE) : 'El informe necesita internet. Probá de nuevo en un rato.'}</p>`;
+  $('#informe').innerHTML = html;
+}
+/** Barras de un solo color. Al tocar una se lee su valor arriba; la tabla tiene todos los números. */
+function barras(titulo, filas, ejes, clase = '') {
+  const max = Math.max(...filas.map((f) => f[1])), i = filas.findIndex((f) => f[1] === max);
+  return `<section class="grafico"><h2>${titulo}</h2><p class="lectura" aria-live="polite"><strong class="num">${pesos(max)}</strong> <span>${filas[i][0]}, lo más alto</span></p>
+    <div class="barras ${clase}">${filas.map((f, k) => `<button data-a="barra" data-t="${esc(f[0])}" data-v="${f[1]}" class="${k === i ? 'elegida' : ''}" aria-label="${esc(f[0])}: ${pesos(f[1])}"><i style="height:${f[1] > 0 ? Math.max(2, f[1] / max * 100) : 0}%"></i></button>`).join('')}</div>
+    <div class="ejes ${clase}" aria-hidden="true">${filas.map((f, k) => `<span>${ejes(k, f)}</span>`).join('')}</div>
+    <details><summary>Ver los números</summary><dl class="resumen">${filas.filter((f) => f[1]).map((f) => `<dt>${esc(f[0])}</dt><dd class="num">${pesos(f[1])}</dd>`).join('')}</dl></details></section>`;
+}
+const ranking = (titulo, filas) => { const max = Math.max(...filas.map((f) => f[1])); return `<section class="grafico"><h2>${titulo}</h2>${filas.map((f) => `<div class="puesto"><span>${esc(f[0])}${f[2] ? `<small>${f[2]}</small>` : ''}</span><strong class="num">${pesos(f[1])}</strong><i style="width:${Math.max(1, f[1] / max * 100)}%"></i></div>`).join('')}</section>`; };
+function cuerpoInforme(r) {
+  if (!r.ventas) return '<p class="vacio">No hay ventas en este mes.</p>';
+  const dif = r.antes ? Math.round((r.total - r.antes) / r.antes * 100) : null, orden = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]);
+  const [a, m] = r.mes.split('-').map(Number), dia = (k) => new Date(a, m - 1, k + 1).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric' });
+  const horas = r.horas.map((v, h) => [`De ${h} a ${h + 1} h`, v]), desde = r.horas.findIndex((v) => v), hasta = 23 - [...r.horas].reverse().findIndex((v) => v);
+  return `<div class="cartel ganaste">${r.conCosto ? `<span>Ganaste</span><strong class="total">${pesos(r.ganancia)}</strong>` : `<span>Vendiste</span><strong class="total">${pesos(r.total)}</strong>`}</div>
+    <p class="nota">${r.conCosto ? `Es lo vendido menos lo que te costó la mercadería. No descuenta alquiler, sueldos ni comisiones.${r.sinCosto ? ` <strong>Faltan ${pesos(r.sinCosto)} en ventas</strong> de productos sin costo cargado, que no están en esta cuenta.` : ''}`
+      : 'Para ver cuánto ganaste, cargá el “Costo de compra” en cada producto.'}</p>
+    <dl class="datos"><div><dt>Vendiste</dt><dd class="num">${pesos(r.total)}</dd></div><div><dt>Ventas</dt><dd class="num">${cifra(r.ventas)}</dd></div><div><dt>Promedio</dt><dd class="num">${pesos(Math.round(r.total / r.ventas))}</dd></div></dl>
+    ${dif === null ? '' : `<p>${dif === 0 ? 'Igual' : `<strong>${Math.abs(dif)}% ${dif > 0 ? 'más' : 'menos'}</strong>`} que ${r.enCurso ? 'a esta altura d' : ''}el mes anterior (${pesos(r.antes)}).</p>`}
+    ${barras('Por día', r.dias.map((v, k) => [dia(k), v]), (k) => k === 0 || (k + 1) % 5 === 0 && k < 30 ? k + 1 : '')}
+    ${barras('Por hora', horas.slice(desde, hasta + 1), (k) => (hasta - desde < 9 || k % 3 === 0) ? desde + k : '')}
+    ${barras('Mes a mes', r.meses.map(([k, v]) => [nombreMes(k), v]), (k) => nombreMes(r.meses[k][0], true), 'anchas')}
+    ${ranking('Lo que más vendiste', r.productos.map((p) => [p[0], p[2], `${cifra(p[1])} vendidos`]))}
+    ${ranking('Cómo te pagaron', orden(r.metodos))}
+    ${ranking('Quién vendió', orden(r.personas))}`;
+}
+
+const vPersonas = () => '<h1>Personas</h1><div id="personas"><p class="vacio">Buscando…</p></div>';
+async function traerPersonas(cambio = {}) {
+  let j;
+  try { j = await llamar({ equipo: { ver: true, ...cambio } }); } catch { /* se avisa abajo */ }
+  if (vista !== 'personas' || !$('#personas')) return;
+  if (cambio.id && !j?.equipo) { avisar('No se pudo cambiar. Revisá la conexión.'); return traerPersonas(); }
+  $('#personas').innerHTML = j?.equipo ? `<ul class="lista">${j.equipo.map((p) => `<li class="persona"><strong>${esc(p.n)}</strong><small class="suave">${p.admin ? 'Administrador: puede hacer todo' : 'Empleado: vende, carga productos y maneja fiados'}</small>
+      ${p.admin ? '' : `<label class="tilde"><input type="checkbox" data-permiso="${esc(p.id)}" ${p.elim ? 'checked' : ''}>Puede eliminar productos</label>`}</li>`).join('')}</ul>`
+    : `<p class="vacio">${j ? esc(j.error || FALTA_GOOGLE) : 'Esta parte necesita internet.'}</p>`;
+  if (cambio.id) avisar('Permiso guardado');
+}
+
 /* ───────────── Eventos ───────────── */
 
-const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M5 20V11M12 20V4M19 20v-6' };
+const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M4 7h16v12H4zM8 7V4h8v3M8 12h8M8 15h5', informe: 'M5 20V11M12 20V4M19 20v-6', personas: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.500-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .800 3 2.500 3 5.500' };
 function verMenu() {
   const hoy = new Date().toDateString(), deben = E.clientes.reduce((s, c) => s + Math.max(0, c.s), 0), dia = E.tickets.filter((t) => t.e === 'Cerrado' && new Date(t.f).toDateString() === hoy).reduce((s, t) => s + t.t, 0);
   const ir = (v, t, d) => `<button data-a="ir" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[v]}"/></svg><span>${t}<small class="num">${d}</small></span></button>`;
-  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act).length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}</div><button class="ancho cambiar" data-a="persona">Cambiar de persona</button>`);
+  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act).length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}${E.usuario.admin ? ir('informe', 'Informe', 'Cómo viene el mes') + ir('personas', 'Personas', 'Permisos de tu equipo') : ''}</div><button class="ancho cambiar" data-a="persona">Cambiar de persona</button>`);
 }
 /** Cada venta queda a nombre de quien tiene la clave: antes de cambiar, tiene que estar todo enviado. */
 function cambiarPersona() {
@@ -648,12 +710,14 @@ function cambiarPersona() {
     try { j = await llamar({ ops: [] }); } catch { /* se avisa abajo */ }
     if (!j?.ok) { conexion = antes; b.disabled = false; return falla(j?.auth === false ? 'Esa clave no es correcta.' : 'No pude conectar. Probá de nuevo.'); }
     base = { usuario: j.usuario, productos: j.productos, clientes: j.clientes, tickets: j.tickets, cfg: j.cfg }; mem.poner('conexion', conexion); mem.poner('base', base); dejarPendiente(); mano = null;
-    rearmar(); cerrar(); pintar(); sincronizar(); avisar(`Hola, ${j.usuario.n}`);
+    vista = 'vender'; datosInforme = {}; rearmar(); cerrar(); pintar(); sincronizar(); avisar(`Hola, ${j.usuario.n}`);
   });
 }
 
 const A = {
   menu: verMenu, prender: mirarCaja, persona: cambiarPersona, ventaMano,
+  mes: (b) => { const d = new Date(+mesInforme.slice(0, 4), +mesInforme.slice(5) - 1 + +b.dataset.d, 1); mesInforme = mesDe(d); pintar(); },
+  barra: (b) => { const g = b.closest('.grafico'); g.querySelectorAll('.elegida').forEach((x) => x.classList.remove('elegida')); b.classList.add('elegida'); g.querySelector('.lectura').innerHTML = `<strong class="num">${pesos(+b.dataset.v)}</strong> <span>${esc(b.dataset.t)}</span>`; },
   eliminar: (b) => activar(b.dataset.id, false), recuperar: (b) => activar(b.dataset.id, true),
   eliminados: () => { verEliminados = !verEliminados; pintarLista(); $('#vista').scrollTop = 0; },
   descartarPend: () => { dejarPendiente(); pintarCarrito(); },
@@ -724,7 +788,8 @@ document.addEventListener('input', (e) => { if (e.target.id === 'busca') { busca
 // Al escribir, la cámara se achica para dejar lugar a los resultados. La demora evita que la lista se mueva justo al tocarla.
 document.addEventListener('focusin', (e) => { if (e.target.id === 'busca') document.body.classList.add('buscando'); });
 document.addEventListener('focusout', (e) => { if (e.target.id === 'busca') setTimeout(() => { if (document.activeElement?.id !== 'busca') document.body.classList.remove('buscando'); }, 300); });
-document.addEventListener('change', (e) => { if (e.target.name === 'cliente' && cobro) cobro.cliente = e.target.value; if (e.target.name === 'cli' && mano) mano.cliente = e.target.value; });
+document.addEventListener('mouseover', (e) => { const b = e.target.closest?.('.barras button'); if (b && !b.classList.contains('elegida')) A.barra(b); });
+document.addEventListener('change', (e) => { if (e.target.dataset.permiso) { e.target.disabled = true; traerPersonas({ id: e.target.dataset.permiso, eliminar: e.target.checked }); } if (e.target.name === 'cliente' && cobro) cobro.cliente = e.target.value; if (e.target.name === 'cli' && mano) mano.cliente = e.target.value; });
 // Enter: sirve también para lectores de código USB o Bluetooth, que escriben el número y mandan Enter.
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'manoBusca') { e.preventDefault(); $('#manoLista .item')?.click(); return; }

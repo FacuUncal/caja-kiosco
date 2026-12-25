@@ -152,6 +152,27 @@ label.tilde { display: flex; align-items: center; gap: 12px; min-height: 44px; f
 #eliminados { color: var(--azul); }
 #aviso.boton { display: flex; align-items: center; gap: 14px; pointer-events: auto; padding: 8px 8px 8px 18px; }
 
+.mes h1 { text-align: center; } .mes h1::first-letter { text-transform: uppercase; }
+.mes button { min-width: 56px; font-size: 28px; line-height: 1; padding: 0 0 4px; }
+.ganaste { font-size: inherit; } .ganaste span { font-weight: 700; font-size: 18px; } .ganaste .total { font-size: clamp(48px, 15vw, 68px); }
+#informe .nota { margin-top: 10px; background: none; padding: 0 2px; font-size: 15px; color: var(--suave); } #informe .nota strong { color: var(--tinta); }
+.datos { display: grid; grid-template-columns: 1.4fr .8fr 1.1fr; gap: 8px; margin: 18px 0 0; }
+.datos dt { color: var(--suave); font-size: 15px; } .datos dd { margin: 0; font: 700 26px/1.1 var(--angosta); }
+.grafico { background: var(--papel); border-radius: var(--r); padding: 16px; margin-top: 14px; }
+.grafico h2 { margin: 0 0 6px; }
+.lectura { margin: 0 0 12px; color: var(--suave); } .lectura strong { font: 700 26px/1 var(--angosta); color: var(--tinta); }
+.barras, .ejes { display: flex; }
+.barras { height: 150px; border-bottom: 1px solid var(--linea); }
+.barras button { flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0 1px; background: none; border-radius: 0; display: flex; align-items: flex-end; justify-content: center; }
+.barras i { display: block; width: 100%; max-width: 24px; background: #8f97ea; border-radius: 4px 4px 0 0; }
+.barras .elegida i { background: var(--azul); }
+.ejes span { flex: 1; min-width: 0; text-align: center; font-size: 13px; color: var(--suave); padding-top: 4px; display: flex; justify-content: center; white-space: nowrap; }
+.grafico details { margin-top: 10px; } .grafico summary { color: var(--azul); font-weight: 700; padding: 8px 0; cursor: pointer; }
+.puesto { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 8px 0; }
+.puesto span { min-width: 0; overflow-wrap: anywhere; } .puesto small { display: block; color: var(--suave); } .puesto strong { font: 700 21px/1 var(--angosta); }
+.puesto i { grid-column: 1 / -1; height: 8px; background: var(--azul); border-radius: 0 4px 4px 0; }
+.persona { padding: 14px 16px; } .persona small { display: block; }
+
 #cam { padding: 0; overflow: hidden; }
 #cam .visor { height: 52dvh; }
 #cam .mira { top: 0; bottom: 0; }
