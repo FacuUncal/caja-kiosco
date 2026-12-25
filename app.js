@@ -8,6 +8,7 @@ const cifra = (n) => n.toLocaleString('es-AR', { maximumFractionDigits: 3 });
 const plano = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const r2 = (n) => Math.round((n + 1e-9) * 100) / 100;
 const r6 = (n) => Math.round(n * 1e6) / 1e6;
+const hora = (f) => new Date(f).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const nuevoId = (p) => p + '-' + Date.now().toString(36) + '-' + [...crypto.getRandomValues(new Uint8Array(5))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 /** Entiende "1.500", "1500", "1.500,50" y "1500.5". */
@@ -31,6 +32,11 @@ let cola = mem.leer('cola', []);              // operaciones todavía sin enviar
 let rechazos = mem.leer('rechazos', []);
 let carrito = mem.leer('carrito', []);
 let qr = mem.leer('qr', null);                // cobro con QR en curso: sobrevive si se cierra la app
+// Al abrir, la venta empieza vacía. Un ticket que quedó sin cobrar se ofrece aparte, por si el teléfono cerró la app en medio de una venta.
+let pendiente = mem.leer('pendiente', null);
+if (carrito.length && !qr) { pendiente = { items: carrito, f: mem.leer('carritoF', Date.now()) }; carrito = []; mem.poner('pendiente', pendiente); mem.poner('carrito', carrito); }
+if (pendiente && Date.now() - pendiente.f > 12 * 3600e3) pendiente = null;
+function dejarPendiente() { pendiente = null; mem.poner('pendiente', null); }
 let sueltos = mem.leer('sueltos', []);        // QR abandonados sin poder cancelarlos
 let E = VACIO, prod = {}, cli = {};           // lo que se ve: base + cola
 let vista = 'vender', busca = '', enviando = false, problema = '';
@@ -81,8 +87,8 @@ function precioPY(p) {
 }
 
 /** Guarda la operación en el teléfono. Si no se puede guardar, avisa y no la da por hecha. */
-function registrar(tipo, datos, id) {
-  const op = { id, tipo, fecha: Date.now(), datos };
+function registrar(tipo, datos, id, fecha = Date.now()) {
+  const op = { id, tipo, fecha, datos };
   try { mem.poner('cola', [...cola, op]); } catch { avisar('El teléfono no tiene espacio: NO se guardó.'); return false; }
   cola.push(op); aplicar(op); sincronizar();
   return true;
@@ -189,7 +195,7 @@ function vVentas() {
   const por = (k) => Object.entries(dia.reduce((o, t) => { o[t[k]] = (o[t[k]] || 0) + t.t; return o; }, {})).map(([n, v]) => `<dt>${esc(n)}</dt><dd class="num">${pesos(v)}</dd>`).join('');
   return `${rechazos.map((r, i) => `<div class="alerta"><strong>No se pudo registrar: ${esc(r.op.tipo)}</strong><br>${esc(r.error)}
       ${r.op.datos?.items ? '<br>' + esc(r.op.datos.items.map((x) => cifra(x.cant) + ' × ' + x.desc).join(', ')) : ''}<br><button data-a="descartar" data-i="${i}">Quitar aviso</button></div>`).join('')}
-    <h1>Hoy: <span class="num">${pesos(dia.reduce((s, t) => s + t.t, 0))}</span></h1>
+    <div class="fila entre"><h1>Hoy: <span class="num">${pesos(dia.reduce((s, t) => s + t.t, 0))}</span></h1><button data-a="ventaMano">Agregar venta</button></div>
     ${dia.length ? `<dl class="resumen">${por('m')}</dl><h2>Por vendedor</h2><dl class="resumen">${por('v')}</dl>` : ''}
     <h2>Últimas ventas</h2>
     ${l.length ? `<ul class="lista">${l.slice(0, 80).map((t) => `<li><button class="item" data-a="ticket" data-id="${esc(t.id)}"><span class="${t.e === 'Anulado' ? 'anulado' : ''}">
@@ -246,12 +252,12 @@ function agregarLinea(x) { carrito = carrito.filter((c) => c !== x); carrito.pus
 
 function pintarCarrito() {
   const c = $('#carrito'); if (!c) return;
-  mem.poner('carrito', carrito);
+  mem.poner('carrito', carrito); if (carrito.length) mem.poner('carritoF', Date.now());
   if (!carrito.includes(ultimo)) ultimo = carrito[carrito.length - 1] || null;
   const q = !!busca.trim();
   c.hidden = q;
   c.innerHTML = carrito.length ? `<ul class="ticket">${lineas()}</ul><button class="vaciar" data-a="vaciar">Vaciar ticket</button>`
-    : '<p class="vacio">Pasá un producto por la cámara.<br>El precio aparece acá.</p>';
+    : '<p class="vacio">Pasá un producto por la cámara.<br>El precio aparece acá.</p>' + (pendiente ? `<div class="pendiente"><p>Quedó un ticket sin cobrar de las ${hora(pendiente.f)}: <strong>${pesos(r2(pendiente.items.reduce((s, x) => s + r2(x.cant * x.precio), 0)))}</strong></p><div class="pie"><button data-a="descartarPend">Descartar</button><button data-a="seguirPend">Seguir con ese</button></div></div>` : '');
   $('#cobro').hidden = !carrito.length || q;
   const n = carrito.length;
   $('#cobro').innerHTML = `<div><span class="cuanto"><small>Total, ${n} ${n === 1 ? 'producto' : 'productos'}</small><span class="total" aria-live="polite">${pesos(total())}</span></span><button class="cobrar" data-a="cobrar">Cobrar</button></div>`;
@@ -338,7 +344,50 @@ function finalizar() {
   if (!items.length || !registrar('venta', { canal: 'Mostrador', metodo, idCliente: metodo === 'Fiado' ? cobro.cliente : '', items }, nuevoId('T'))) return;
   ventaLista(t);
 }
-function ventaLista(t) { carrito = []; ultimo = null; mem.poner('carrito', carrito); cerrar(); pintar(); avisar(`Venta guardada: ${pesos(t)}`); }
+function ventaLista(t) { dejarPendiente(); carrito = []; ultimo = null; mem.poner('carrito', carrito); cerrar(); pintar(); avisar(`Venta guardada: ${pesos(t)}`); }
+
+/* ───────────── Venta a mano: para pasar lo anotado en papel ───────────── */
+
+let mano = null; // si se cierra la ventana sin guardar, lo cargado sigue ahí al volver a abrirla
+const paraCampo = (f) => { const d = new Date(f); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const conComa = (n) => String(n || '').replace('.', ',');
+function ventaMano() {
+  mano ||= { f: '', items: [], metodo: 'Efectivo', cliente: '' };
+  abrirDlg('Agregar venta', `<form data-f="mano">
+    <label>Cuándo fue<input name="f" type="datetime-local" required value="${mano.f || paraCampo(Date.now())}"></label>
+    <label>Qué se vendió<input id="manoBusca" type="search" placeholder="Escribí el producto" autocomplete="off" enterkeyhint="search"></label>
+    <ul class="lista" id="manoLista"></ul><div id="manoItems"></div>
+    ${seg('metodo', 'Pagó con', ['Efectivo', 'Mercado Pago', 'Fiado'], mano.metodo)}
+    <label id="manoCliente" ${mano.metodo === 'Fiado' ? '' : 'hidden'}>Cliente<select name="cli"><option value="">Elegí un cliente</option>${[...E.clientes].sort((a, b) => a.n.localeCompare(b.n)).map((c) => `<option value="${esc(c.id)}" ${c.id === mano.cliente ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select></label>
+    <p class="suave" style="margin:0">Descuenta el stock de los productos cargados.</p>
+    <p id="falla" class="mal" role="alert" hidden></p><button class="ppal" id="manoGuardar"></button></form>`);
+  pintarManoItems();
+}
+function pintarManoLista() {
+  const q = $('#manoBusca').value.trim();
+  $('#manoLista').innerHTML = !q ? '' : buscar(q, (p) => p.act).slice(0, 6).map((p) => itemProd(p, 'manoSumar')).join('')
+    + `<li><button type="button" class="item" data-a="manoSumar" data-n="${esc(q)}"><span>Usar “${esc(q)}”<small>Sin cargarlo como producto</small></span></button></li>`;
+}
+function pintarManoItems() {
+  $('#manoItems').innerHTML = mano.items.map((x, i) => `<fieldset class="manolinea"><legend>${esc(x.desc)}</legend><label>Cantidad<input data-mano="cant" data-i="${i}" value="${esc(x.cant)}" ${DEC}></label>
+    <label>Precio de cada uno<input data-mano="precio" data-i="${i}" value="${esc(x.precio)}" ${DEC}></label><button type="button" class="peligro" data-a="manoQuitar" data-i="${i}">Quitar</button></fieldset>`).join('');
+  pintarManoTotal();
+}
+function pintarManoTotal() {
+  const t = r2(mano.items.reduce((s, x) => s + r2(leerNum(x.cant) * leerNum(x.precio)), 0));
+  $('#manoGuardar').textContent = t > 0 ? `Guardar venta de ${pesos(t)}` : 'Guardar venta';
+}
+function guardarMano(f) {
+  const cuando = new Date(f.f).getTime(), fiado = mano.metodo === 'Fiado';
+  if (!cuando) return falla('Completá cuándo fue la venta.');
+  if (cuando > Date.now() + 60000) return falla('Esa fecha todavía no llegó.');
+  if (!mano.items.length) return falla('Agregá al menos un producto.');
+  const items = mano.items.map((x) => ({ id: x.id, desc: x.desc, cant: leerNum(x.cant), precio: leerNum(x.precio) })), malo = items.find((x) => !(x.cant > 0) || !(x.precio > 0));
+  if (malo) return falla(`Revisá la cantidad y el precio de ${malo.desc}.`);
+  if (fiado && !cli[mano.cliente]) return falla('Elegí a quién le fiaste.');
+  if (!registrar('venta', { canal: 'Mostrador', metodo: mano.metodo, idCliente: fiado ? mano.cliente : '', items }, nuevoId('T'), Math.min(cuando, Date.now()))) return;
+  mano = null; cerrar(); pintar(); avisar('Venta agregada');
+}
 
 /* ───────────── Cobro con QR de Mercado Pago ───────────── */
 
@@ -569,11 +618,27 @@ const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados:
 function verMenu() {
   const hoy = new Date().toDateString(), deben = E.clientes.reduce((s, c) => s + Math.max(0, c.s), 0), dia = E.tickets.filter((t) => t.e === 'Cerrado' && new Date(t.f).toDateString() === hoy).reduce((s, t) => s + t.t, 0);
   const ir = (v, t, d) => `<button data-a="ir" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[v]}"/></svg><span>${t}<small class="num">${d}</small></span></button>`;
-  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}</div>`);
+  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}</div><button class="ancho cambiar" data-a="persona">Cambiar de persona</button>`);
+}
+/** Cada venta queda a nombre de quien tiene la clave: antes de cambiar, tiene que estar todo enviado. */
+function cambiarPersona() {
+  if (cola.length || qr || sueltos.length || carrito.length) return abrirDlg('Todavía no', `<p>${carrito.length ? 'Cobrá o vaciá el ticket antes de cambiar de persona.' : 'Hay ventas sin enviar. Esperá a que arriba diga “Al día”.'}</p>`);
+  pedir('Cambiar de persona', '<label>Clave de la otra persona<input name="clave" type="password" required autocomplete="off"></label>', 'Entrar', async (f) => {
+    const b = $('#dlg .ppal'), nueva = { ...conexion, clave: f.clave.trim() }, antes = conexion; b.disabled = true;
+    let j; conexion = nueva;
+    try { j = await llamar({ ops: [] }); } catch { /* se avisa abajo */ }
+    if (!j?.ok) { conexion = antes; b.disabled = false; return falla(j?.auth === false ? 'Esa clave no es correcta.' : 'No pude conectar. Probá de nuevo.'); }
+    base = { usuario: j.usuario, productos: j.productos, clientes: j.clientes, tickets: j.tickets, cfg: j.cfg }; mem.poner('conexion', conexion); mem.poner('base', base); dejarPendiente(); mano = null;
+    rearmar(); cerrar(); pintar(); sincronizar(); avisar(`Hola, ${j.usuario.n}`);
+  });
 }
 
 const A = {
-  menu: verMenu, prender: mirarCaja,
+  menu: verMenu, prender: mirarCaja, persona: cambiarPersona, ventaMano,
+  descartarPend: () => { dejarPendiente(); pintarCarrito(); },
+  seguirPend: () => { carrito = pendiente.items; dejarPendiente(); pintarCarrito(); },
+  manoSumar: (b) => { const p = prod[b.dataset.id]; mano.items.push({ id: p ? p.id : '', desc: p ? p.n : b.dataset.n, cant: '1', precio: p && !p.pl ? conComa(p.pr) : '' }); $('#manoBusca').value = ''; pintarManoLista(); pintarManoItems(); },
+  manoQuitar: (b) => { mano.items.splice(b.dataset.i, 1); pintarManoItems(); },
   ir: (b) => { if ($('#dlg').open) cerrar(); vista = b.dataset.v; busca = ''; pintar(); $('#vista').scrollTop = 0; },
   cerrar, cerrarCam: () => $('#cam').close(),
   estado: () => { if (rechazos.length) { vista = 'ventas'; busca = ''; pintar(); } else { $('#estado').textContent = 'Actualizando…'; sincronizar(); } },
@@ -587,7 +652,7 @@ const A = {
   vaciar: () => abrirDlg('¿Vaciar el ticket?', '<div class="campos"><button class="peligro" data-a="vaciarSi">Vaciar</button></div>'),
   vaciarSi: () => { carrito = []; cerrar(); pintarCarrito(); },
   cobrar,
-  seg: (b) => { b.parentNode.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); if (b.closest('[data-f=cobrar]')) { cobro[b.parentNode.dataset.seg] = b.dataset.v; pintarCobro(); } },
+  seg: (b) => { b.parentNode.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); if (b.closest('[data-f=cobrar]')) { cobro[b.parentNode.dataset.seg] = b.dataset.v; pintarCobro(); } else if (b.closest('[data-f=mano]')) { mano.metodo = b.dataset.v; $('#manoCliente').hidden = b.dataset.v !== 'Fiado'; } },
   clienteEnCobro: () => nuevoCliente((id) => { cobro.cliente = id; pintarCobro(); }),
   elegido: (b) => alEnviar.elegido(b.dataset.id),
   producto: (b) => editarProducto(b.dataset.id),
@@ -618,7 +683,7 @@ const F = {
     mem.poner('conexion', conexion); navigator.storage?.persist?.(); pintar();
   },
   pedir: (f) => alEnviar.pedir(f),
-  cobrar: finalizar,
+  cobrar: finalizar, mano: guardarMano,
   producto: guardarProducto,
   pago(f, form) {
     const m = leerNum(f.monto), id = form.dataset.id; if (!(m > 0)) return falla('Escribí cuánto paga.');
@@ -628,13 +693,18 @@ const F = {
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
 document.addEventListener('submit', (e) => { e.preventDefault(); F[e.target.dataset.f](Object.fromEntries(new FormData(e.target)), e.target); });
-document.addEventListener('input', (e) => { if (e.target.id === 'busca') { busca = e.target.value; pintarLista(); } });
+document.addEventListener('input', (e) => { if (e.target.id === 'busca') { busca = e.target.value; pintarLista(); }
+  if (e.target.id === 'manoBusca') pintarManoLista();
+  if (mano && e.target.dataset.mano) { mano.items[e.target.dataset.i][e.target.dataset.mano] = e.target.value; pintarManoTotal(); }
+  if (mano && e.target.name === 'f' && e.target.type === 'datetime-local') mano.f = e.target.value;
+});
 // Al escribir, la cámara se achica para dejar lugar a los resultados. La demora evita que la lista se mueva justo al tocarla.
 document.addEventListener('focusin', (e) => { if (e.target.id === 'busca') document.body.classList.add('buscando'); });
 document.addEventListener('focusout', (e) => { if (e.target.id === 'busca') setTimeout(() => { if (document.activeElement?.id !== 'busca') document.body.classList.remove('buscando'); }, 300); });
-document.addEventListener('change', (e) => { if (e.target.name === 'cliente' && cobro) cobro.cliente = e.target.value; });
+document.addEventListener('change', (e) => { if (e.target.name === 'cliente' && cobro) cobro.cliente = e.target.value; if (e.target.name === 'cli' && mano) mano.cliente = e.target.value; });
 // Enter: sirve también para lectores de código USB o Bluetooth, que escriben el número y mandan Enter.
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'manoBusca') { e.preventDefault(); $('#manoLista .item')?.click(); return; }
   if (e.key !== 'Enter' || e.target.id !== 'busca') return;
   e.preventDefault();
   const q = e.target.value.trim(), c = Escaner.normal(q), p = q && porCodigo(c), l = buscar(q, (x) => x.act);

@@ -133,6 +133,16 @@ label.tilde { display: flex; align-items: center; gap: 12px; min-height: 44px; f
 .menu svg { width: 30px; height: 30px; color: var(--azul); }
 .menu small { display: block; color: var(--suave); font-weight: 500; font-size: 16px; }
 
+.cambiar { margin-top: 14px; background: none; }
+.pendiente { background: var(--papel); border-radius: var(--r); padding: 14px 16px; }
+.pendiente p { margin: 0 0 10px; }
+.manolinea { border: 0; border-top: 1px solid var(--linea); margin: 0; padding: 0 0 14px; display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 10px; align-items: end; min-width: 0; }
+.manolinea legend { float: left; grid-column: 1 / -1; width: 100%; padding: 12px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.manolinea label { font-size: 14px; }
+.manolinea button { padding: 8px 12px; }
+#manoLista { margin: -8px 0 0; background: var(--fondo); }
+#manoLista:empty, #manoItems:empty { display: none; }
+
 #cam { padding: 0; overflow: hidden; }
 #cam .visor { height: 52dvh; }
 #cam .mira { top: 0; bottom: 0; }
