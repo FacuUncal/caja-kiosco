@@ -179,7 +179,7 @@ const vVender = () => `<div class="fila"><input id="busca" type="search" placeho
   <div id="carrito"></div>`;
 
 const vProductos = () => `<div class="fila entre" style="margin-bottom:12px"><h1>Productos</h1><button data-a="nuevoProducto">Agregar</button></div>
-  ${buscador('Buscar producto')}<ul class="lista" id="lista"></ul>`;
+  ${buscador('Buscar producto')}<ul class="lista" id="lista"></ul><button class="vaciar" id="eliminados" data-a="eliminados" hidden></button>`;
 
 function vFiados() {
   const l = [...E.clientes].sort((a, b) => b.s - a.s || a.n.localeCompare(b.n)), t = l.reduce((s, c) => s + Math.max(0, c.s), 0);
@@ -224,6 +224,10 @@ const itemProd = (p, a) => `<li><button class="item" data-a="${a}" data-id="${es
 /** Resultados para vender. Si no existe, se puede dar de alta con ese nombre y queda en el ticket. */
 const paraVender = (q) => buscar(q, (p) => p.act).slice(0, 30).map((p) => itemProd(p, 'sumar')).join('')
   || `<li><button class="item" data-a="nuevoProducto" data-n="${esc(q.trim())}"><span>Agregar “${esc(q.trim())}”<small>No está cargado: poné el precio y sigue en el ticket</small></span></button></li>`;
+/** Fila de Productos. El administrador la desliza a la izquierda para eliminar. */
+const filaProd = (p) => !E.usuario.admin ? itemProd(p, 'producto')
+  : itemProd(p, 'producto').replace('<li>', '<li class="desliza">').replace('</li>', `<button class="borrar" data-a="eliminar" data-id="${esc(p.id)}" aria-label="Eliminar ${esc(p.n)}">Eliminar</button></li>`);
+let verEliminados = false;
 function pintarLista() {
   const ul = $('#lista'); if (!ul) return;
   if (vista === 'vender') {
@@ -233,8 +237,10 @@ function pintarLista() {
       .map((p) => `<button data-a="sumar" data-id="${esc(p.id)}">${esc(p.n)}<small class="num">${p.pl ? 'Precio libre' : pesos(p.pr)}</small></button>`).join('');
     pintarCarrito();
   } else {
-    const l = buscar(busca);
-    ul.innerHTML = l.slice(0, 100).map((p) => itemProd(p, 'producto')).join('') || `<li><p class="vacio">${busca ? 'No hay productos con ese nombre.' : 'Todavía no hay productos.'}</p></li>`;
+    const fuera = E.productos.filter((p) => !p.act).length, l = buscar(busca, (p) => p.act !== verEliminados);
+    if (verEliminados && !fuera) { verEliminados = false; return pintarLista(); }
+    $('#eliminados').hidden = !fuera; $('#eliminados').textContent = verEliminados ? 'Volver a los productos' : `Ver eliminados (${fuera})`;
+    ul.innerHTML = l.slice(0, 100).map((p) => verEliminados ? itemProd(p, 'recuperar').replace('<span class="num">', '<span class="num recupera">Recuperar</span><span hidden>') : filaProd(p)).join('') || `<li><p class="vacio">${busca ? 'No hay productos con ese nombre.' : 'Todavía no hay productos.'}</p></li>`;
     if (l.length > 100) ul.insertAdjacentHTML('beforeend', `<li><p class="vacio">Hay ${l.length - 100} más. Escribí para encontrarlos.</p></li>`);
   }
 }
@@ -280,7 +286,11 @@ $('#dlg').addEventListener('close', () => {
 $('#dlg').addEventListener('cancel', (e) => { if (qr) e.preventDefault(); });
 
 let relojAviso;
-function avisar(t) { const a = $('#aviso'); a.textContent = t; a.classList.add('ver'); clearTimeout(relojAviso); relojAviso = setTimeout(() => a.classList.remove('ver'), 2600); }
+function avisar(t, deshacer) {
+  const a = $('#aviso'); a.textContent = t; a.classList.add('ver'); a.classList.toggle('boton', !!deshacer);
+  if (deshacer) { const b = document.createElement('button'); b.textContent = 'Deshacer'; b.onclick = () => { a.classList.remove('ver', 'boton'); deshacer(); }; a.append(b); }
+  clearTimeout(relojAviso); relojAviso = setTimeout(() => a.classList.remove('ver', 'boton'), deshacer ? 6000 : 2600);
+}
 
 const alEnviar = {};
 function pedir(titulo, campos, boton, fn) {
@@ -509,7 +519,7 @@ function codigoLeido(c) {
   const p = porCodigo(c);
   if (vista === 'productos') { $('#cam').close(); return p ? editarProducto(p.id) : codigoNuevo(c); }
   if (!p) return codigoNuevo(c);
-  if (!p.act) return avisar(p.n + ' está desactivado.');
+  if (!p.act) return avisar(`${p.n} está eliminado. Se recupera desde Productos.`);
   sumar(p.id);
   $('#vista').scrollTop = 0;
 }
@@ -546,8 +556,18 @@ function editarProducto(id, codigo = '', nombre = '', conocido = false) {
     <div id="stock">${camposStock(x)}</div>
     <div>${tilde('br', 'Botón rápido debajo del lector', x.br)}${tilde('pl', 'Precio libre: se escribe en cada venta', x.pl)}</div>
     ${adm ? `<h2 style="margin:0">Solo administrador</h2><div class="par">${campo('co', 'Costo de compra', x.co || '', DEC)}${E.cfg.pya ? campo('sku', 'SKU en PedidosYa', x.sku || '') : ''}</div>
-      <div>${E.cfg.pya ? tilde('pub', 'Publicar en PedidosYa' + (x.py ? ` a ${pesos(x.py)}` : ''), x.pub) : ''}${n ? '' : tilde('act', 'Activo', x.act)}</div>` : ''}
-    <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Guardar</button></form>`);
+      <div>${E.cfg.pya ? tilde('pub', 'Publicar en PedidosYa' + (x.py ? ` a ${pesos(x.py)}` : ''), x.pub) : ''}</div>` : ''}
+    <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Guardar</button>
+    ${adm && !n && x.act ? `<button type="button" class="peligro" data-a="eliminar" data-id="${esc(id)}">Eliminar producto</button>` : ''}</form>`);
+}
+/** Eliminar lo saca de la venta y de las listas, pero queda en la planilla: las ventas viejas lo siguen nombrando y se puede recuperar. */
+function activar(id, act) {
+  const p = prod[id], sueltos = act ? null : E.productos.find((q) => q.de === id && q.act);
+  if (sueltos) { pintarLista(); return avisar(`Primero eliminá ${sueltos.n}: se vende suelto de este.`); }
+  if (!registrar('producto', { id, campos: { Activo: act } }, nuevoId('E'))) return;
+  if ($('#dlg').open) cerrar();
+  pintarLista(); pintarEstado();
+  if (act) avisar(`${p.n} recuperado`); else avisar(`${p.n} eliminado`, () => activar(id, true));
 }
 function camposStock(x) {
   const env = edita.de && prod[edita.de];
@@ -574,7 +594,6 @@ function guardarProducto(f, form) {
   if (edita.de) pon('Unidades_Por_Envase', nums.ue, p?.ue);
   if (E.usuario.admin) {
     pon('Costo_Compra', nums.co || 0, p?.co); if ('sku' in f && form.elements.pub) { pon('SKU_PedidosYa', f.sku.trim(), p?.sku); pon('Publicar_PedidosYa', marcado('pub'), p?.pub); }
-    if (p) pon('Activo', marcado('act'), p.act);
   }
   if (Object.keys(c).length && !registrar('producto', { id: edita.id, campos: c }, nuevoId('E'))) return;
   if (!edita.de && (nums.entra || nums.real !== undefined)) {
@@ -618,7 +637,7 @@ const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados:
 function verMenu() {
   const hoy = new Date().toDateString(), deben = E.clientes.reduce((s, c) => s + Math.max(0, c.s), 0), dia = E.tickets.filter((t) => t.e === 'Cerrado' && new Date(t.f).toDateString() === hoy).reduce((s, t) => s + t.t, 0);
   const ir = (v, t, d) => `<button data-a="ir" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[v]}"/></svg><span>${t}<small class="num">${d}</small></span></button>`;
-  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}</div><button class="ancho cambiar" data-a="persona">Cambiar de persona</button>`);
+  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.filter((p) => p.act).length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}</div><button class="ancho cambiar" data-a="persona">Cambiar de persona</button>`);
 }
 /** Cada venta queda a nombre de quien tiene la clave: antes de cambiar, tiene que estar todo enviado. */
 function cambiarPersona() {
@@ -635,11 +654,13 @@ function cambiarPersona() {
 
 const A = {
   menu: verMenu, prender: mirarCaja, persona: cambiarPersona, ventaMano,
+  eliminar: (b) => activar(b.dataset.id, false), recuperar: (b) => activar(b.dataset.id, true),
+  eliminados: () => { verEliminados = !verEliminados; pintarLista(); $('#vista').scrollTop = 0; },
   descartarPend: () => { dejarPendiente(); pintarCarrito(); },
   seguirPend: () => { carrito = pendiente.items; dejarPendiente(); pintarCarrito(); },
   manoSumar: (b) => { const p = prod[b.dataset.id]; mano.items.push({ id: p ? p.id : '', desc: p ? p.n : b.dataset.n, cant: '1', precio: p && !p.pl ? conComa(p.pr) : '' }); $('#manoBusca').value = ''; pintarManoLista(); pintarManoItems(); },
   manoQuitar: (b) => { mano.items.splice(b.dataset.i, 1); pintarManoItems(); },
-  ir: (b) => { if ($('#dlg').open) cerrar(); vista = b.dataset.v; busca = ''; pintar(); $('#vista').scrollTop = 0; },
+  ir: (b) => { if ($('#dlg').open) cerrar(); vista = b.dataset.v; busca = ''; verEliminados = false; pintar(); $('#vista').scrollTop = 0; },
   cerrar, cerrarCam: () => $('#cam').close(),
   estado: () => { if (rechazos.length) { vista = 'ventas'; busca = ''; pintar(); } else { $('#estado').textContent = 'Actualizando…'; sincronizar(); } },
   sumar: (b) => sumar(b.dataset.id), varios,
@@ -692,6 +713,8 @@ const F = {
   },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
+// Al deslizar un producto, se cierra el que había quedado abierto.
+document.addEventListener('scroll', (e) => { const f = e.target; if (f.classList?.contains('desliza') && f.scrollLeft > 20) document.querySelectorAll('.desliza').forEach((x) => { if (x !== f && x.scrollLeft) x.scrollLeft = 0; }); }, true);
 document.addEventListener('submit', (e) => { e.preventDefault(); F[e.target.dataset.f](Object.fromEntries(new FormData(e.target)), e.target); });
 document.addEventListener('input', (e) => { if (e.target.id === 'busca') { busca = e.target.value; pintarLista(); }
   if (e.target.id === 'manoBusca') pintarManoLista();

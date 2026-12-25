@@ -143,6 +143,15 @@ label.tilde { display: flex; align-items: center; gap: 12px; min-height: 44px; f
 #manoLista { margin: -8px 0 0; background: var(--fondo); }
 #manoLista:empty, #manoItems:empty { display: none; }
 
+.desliza { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
+.desliza::-webkit-scrollbar { display: none; }
+.desliza .item { flex: 0 0 100%; scroll-snap-align: start; }
+.borrar { flex: 0 0 116px; border-radius: 0; background: var(--rojo); color: #fff; scroll-snap-align: end; }
+.borrar:focus-visible { outline-color: #fff; outline-offset: -5px; }
+.recupera { color: var(--azul); }
+#eliminados { color: var(--azul); }
+#aviso.boton { display: flex; align-items: center; gap: 14px; pointer-events: auto; padding: 8px 8px 8px 18px; }
+
 #cam { padding: 0; overflow: hidden; }
 #cam .visor { height: 52dvh; }
 #cam .mira { top: 0; bottom: 0; }
