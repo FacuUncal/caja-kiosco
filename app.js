@@ -194,7 +194,7 @@ const vConectar = () => `
 const buscador = (txt) => `<div class="fila"><input id="busca" type="search" placeholder="${txt}" aria-label="${txt}" value="${esc(busca)}" autocomplete="off" enterkeyhint="search">
   <button class="ppal" data-a="escanear">Escanear</button></div>`;
 
-const vVender = () => `<div class="fila"><input id="busca" type="search" placeholder="Sin código: buscá por nombre" aria-label="Buscar producto por nombre" value="${esc(busca)}" autocomplete="off" enterkeyhint="search"></div>
+const vVender = () => `<div class="fila"><input id="busca" type="search" placeholder="Sin código: buscá por nombre" aria-label="Buscar producto por nombre" value="${esc(busca)}" autocomplete="off" enterkeyhint="search"><button id="salir" data-a="salirBusca">Cancelar</button></div>
   <ul class="lista" id="lista"></ul>
   <div class="rapidos" id="rapidos"></div>
   <div id="carrito"></div>`;
@@ -253,6 +253,7 @@ let verEliminados = false;
 function pintarLista() {
   const ul = $('#lista'); if (!ul) return;
   if (vista === 'vender') {
+    document.body.classList.toggle('conbusca', !!busca.trim());
     ul.innerHTML = busca.trim() ? paraVender(busca) : '';
     $('#rapidos').hidden = !!busca.trim();
     $('#rapidos').innerHTML = `<button data-a="varios">Varios<small>Precio libre</small></button>` + E.productos.filter((p) => p.br && p.act).sort((a, b) => a.n.localeCompare(b.n))
@@ -550,6 +551,7 @@ const porCodigo = (c) => E.productos.find((p) => p.cb && Escaner.normal(p.cb) ==
 function codigoLeido(c) {
   const p = porCodigo(c);
   if (vista === 'productos') { if ($('#cam').open) $('#cam').close(); return p ? editarProducto(p.id) : codigoNuevo(c); }
+  if (busca) limpiarBusqueda(); // pasar un producto siempre vuelve al ticket
   if (!p) return venderSinRegistrar(c);
   if (!p.act) return avisar(`${p.n} está eliminado. ${puedeEliminar() ? 'Se recupera desde Productos.' : 'Lo puede recuperar el administrador.'}`);
   sumar(p.id);
@@ -906,6 +908,7 @@ const A = {
     ['br', 'pl', 'pub'].forEach((k) => { if (g.elements[k]) g.elements[k].checked = k in f; }); g.elements.ue.focus();
   }, (p) => !p.de && p.id !== yo.id); },
   sinEnvase: () => { edita.de = ''; $('#stock').innerHTML = camposStock(prod[edita.id] || {}); },
+  salirBusca: () => { if (busca || document.body.classList.contains('buscando')) { limpiarBusqueda(); $('#vista').scrollTop = 0; } },
   venderNombre: (b) => venderSinRegistrar('', b.dataset.n),
   esEste: (b) => { cerrar(); sumar(b.dataset.id, 1, b.dataset.c); },
   vincularA: (b) => vincularA(b.dataset.id, b.dataset.c),

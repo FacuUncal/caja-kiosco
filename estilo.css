@@ -67,6 +67,7 @@ h2 { font-size: 18px; margin: 28px auto 8px; }
 .lector main { padding-top: 14px; }
 .lector.buscando #visor { height: calc(80px + env(safe-area-inset-top)); }
 .lector.buscando #visor > :not(video) { visibility: hidden; }
+#salir { display: none; } .buscando #salir, .conbusca #salir { display: block; }
 .lector.buscando #cobro { display: none; }
 .lector.buscando main { padding-bottom: 45dvh; }
 
