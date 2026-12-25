@@ -156,6 +156,7 @@ function pintar() {
 
 /** Repinta sin perder lo que se está escribiendo. */
 function refrescar() {
+  if (vista === 'informe' && rehacerInforme && !cola.length) { rehacerInforme = false; traerInforme(); }
   if (vista === 'informe' || vista === 'personas') return pintarEstado();
   if (!$('#busca')) return pintar();
   pintarLista(); pintarEstado();
@@ -548,18 +549,19 @@ function editarProducto(id, codigo = '', nombre = '', conocido = false) {
   abrirDlg(conocido ? '¡Lo encontré!' : n ? 'Producto nuevo' : 'Producto', conocido ? `<form data-f="producto">
     ${campo('n', 'Nombre', x.n, 'required maxlength="120"')}
     <div class="par">${campo('pr', 'A cuánto lo vendés', '', DEC + ' required autofocus')}${campo('real', 'Cuántos tenés', '', DEC)}</div>
+    ${adm ? campo('co', 'Cuánto te costó cada uno (opcional)', '', DEC) + tilde('compra', 'Es una compra nueva: sumarla a lo invertido') : ''}
     <input type="hidden" name="cat" value=""><input type="hidden" name="cb" value="${esc(codigo)}"><input type="hidden" name="sku" value="">
     <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Guardar</button>
     <button type="button" data-a="vincular" data-c="${esc(codigo)}">Ya lo tengo cargado con otro nombre</button>
     <small class="suave">Nombre de referencia: SEPA, Precios Claros (<a href="https://creativecommons.org/licenses/by/4.0/deed.es" target="_blank" rel="noopener">CC BY 4.0</a>). Podés corregirlo.</small></form>` : `<form data-f="producto">
     ${campo('n', 'Nombre', x.n, 'required maxlength="120"')}
-    <div class="par">${campo('pr', 'Precio', x.pr || '', DEC)}<label>Categoría<input name="cat" list="cats" value="${esc(x.cat)}" autocomplete="off"></label></div>
+    ${adm ? `<div class="par">${campo('pr', 'Precio de venta', conComa(x.pr), DEC)}${campo('co', 'Costo de compra', conComa(x.co), DEC)}</div>` : campo('pr', 'Precio', conComa(x.pr), DEC)}
+    <label>Categoría<input name="cat" list="cats" value="${esc(x.cat)}" autocomplete="off"></label>
     <datalist id="cats">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
     <label>Código de barras<span class="fila"><input name="cb" value="${esc(x.cb)}" inputmode="numeric" autocomplete="off"><button type="button" data-a="escanearCampo">Escanear</button></span></label>
     <div id="stock">${camposStock(x)}</div>
     <div>${tilde('br', 'Botón rápido debajo del lector', x.br)}${tilde('pl', 'Precio libre: se escribe en cada venta', x.pl)}</div>
-    ${adm ? `<h2 style="margin:0">Solo administrador</h2><div class="par">${campo('co', 'Costo de compra', x.co || '', DEC)}${E.cfg.pya ? campo('sku', 'SKU en PedidosYa', x.sku || '') : ''}</div>
-      <div>${E.cfg.pya ? tilde('pub', 'Publicar en PedidosYa' + (x.py ? ` a ${pesos(x.py)}` : ''), x.pub) : ''}</div>` : ''}
+    ${adm && E.cfg.pya ? campo('sku', 'SKU en PedidosYa', x.sku || '') + tilde('pub', 'Publicar en PedidosYa' + (x.py ? ` a ${pesos(x.py)}` : ''), x.pub) : ''}
     <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Guardar</button>
     ${puedeEliminar() && !n && x.act ? `<button type="button" class="peligro" data-a="eliminar" data-id="${esc(id)}">Eliminar producto</button>` : ''}</form>`);
 }
@@ -575,8 +577,8 @@ function activar(id, act) {
 function camposStock(x) {
   const env = edita.de && prod[edita.de];
   if (env) return `<p style="margin:0 0 8px">Se vende suelto de <strong>${esc(env.n)}</strong> y descuenta de su stock.</p><div class="par">${campo('ue', 'Unidades que trae', x.ue || '', 'inputmode="numeric" required')}<button type="button" data-a="sinEnvase" style="align-self:end">Quitar</button></div>`;
-  return `${edita.nuevo ? campo('real', 'Cuántos hay (vacío: no controlar stock)', '', DEC)
-    : `<p style="margin:0 0 8px">Stock: <strong>${x.cs ? cifra(x.st) : 'no se controla'}</strong></p><div class="par">${campo('entra', 'Entró mercadería', '', DEC + ' placeholder="0"')}${campo('real', 'O conté y hay', '', DEC)}</div>`}
+  return `${edita.nuevo ? campo('real', 'Cuántos hay (vacío: no controlar stock)', '', DEC) + (E.usuario.admin ? tilde('compra', 'Es una compra nueva: sumarla a lo invertido') : '')
+    : `<p style="margin:0 0 8px">Stock: <strong>${x.cs ? cifra(x.st) : 'no se controla'}</strong></p><div class="par">${campo('entra', 'Entró mercadería', '', DEC + ' placeholder="0"')}${campo('real', 'O conté y hay', '', DEC)}</div>${E.usuario.admin ? '<p class="suave" style="margin:6px 0 0">Lo que entró se suma a lo invertido, con el costo de compra de arriba.</p>' : ''}`}
     <button type="button" class="ancho" data-a="elegirEnvase" style="margin-top:12px">Se vende suelto de otro producto</button>`;
 }
 function guardarProducto(f, form) {
@@ -601,8 +603,9 @@ function guardarProducto(f, form) {
   if (Object.keys(c).length && !registrar('producto', { id: edita.id, campos: c }, nuevoId('E'))) return;
   if (!edita.de && (nums.entra || nums.real !== undefined)) {
     const delta = r6(nums.entra || nums.real - (p?.st || 0));
-    if (delta || !p?.cs) registrar('ajuste', { idProducto: edita.id, delta, motivo: edita.nuevo ? 'Inicial' : nums.entra ? 'Compra' : 'Ajuste' }, nuevoId('M'));
+    if (delta || !p?.cs) registrar('ajuste', { idProducto: edita.id, delta, motivo: edita.nuevo ? (marcado('compra') ? 'Compra' : 'Inicial') : nums.entra ? 'Compra' : 'Ajuste' }, nuevoId('M'));
   }
+  datosInforme = {}; rehacerInforme = true;
   const alTicket = edita.nuevo && edita.vender;
   cerrar(); pintar(); avisar('Producto guardado');
   if (alTicket) sumar(edita.id);
@@ -636,20 +639,23 @@ function verTicket(id) {
 
 /* ───────────── Informe del mes y personas (solo administrador) ───────────── */
 
-let mesInforme = '', datosInforme = {};
+let mesInforme = '', datosInforme = {}, rehacerInforme = false, parteInforme = 'Resumen', turnoInforme = 0, filtroReg = 'todo';
 const mesDe = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const nombreMes = (m, corto) => new Date(+m.slice(0, 4), +m.slice(5) - 1, 1).toLocaleDateString('es-AR', corto ? { month: 'short' } : { month: 'long', year: 'numeric' });
 const FALTA_GOOGLE = 'Falta actualizar el código en Google para usar esta parte.';
 const vInforme = () => {
   mesInforme ||= mesDe(new Date());
   return `<div class="fila entre mes"><button data-a="mes" data-d="-1" aria-label="Mes anterior">‹</button><h1>${nombreMes(mesInforme)}</h1><button data-a="mes" data-d="1" aria-label="Mes siguiente" ${mesInforme >= mesDe(new Date()) ? 'disabled' : ''}>›</button></div>
-    <div id="informe">${datosInforme[mesInforme] ? cuerpoInforme(datosInforme[mesInforme]) : '<p class="vacio">Sumando las ventas…</p>'}</div>`;
+    <div class="seg partes">${['Resumen', 'Registro'].map((p) => `<button data-a="parte" data-v="${p}" aria-pressed="${p === parteInforme}">${p}</button>`).join('')}</div>
+    <div id="informe">${datosInforme[parteInforme + mesInforme] ? cuerpoParte(datosInforme[parteInforme + mesInforme]) : `<p class="vacio">${parteInforme === 'Resumen' ? 'Sumando las ventas…' : 'Buscando los cambios…'}</p>`}</div>`;
 };
+const cuerpoParte = (r) => r.lista ? cuerpoRegistro(r) : cuerpoInforme(r);
 async function traerInforme() {
-  const m = mesInforme; let j, html;
-  try { j = await llamar({ informe: m }); } catch { /* se avisa abajo */ }
-  if (vista !== 'informe' || m !== mesInforme || !$('#informe')) return;
-  if (j?.informe) { datosInforme[m] = j.informe; html = cuerpoInforme(j.informe); }
+  const parte = parteInforme, m = parte + mesInforme, turno = ++turnoInforme; let j, html;
+  try { j = await llamar({ [parte === 'Resumen' ? 'informe' : 'registro']: mesInforme }); } catch { /* se avisa abajo */ }
+  if (vista !== 'informe' || turno !== turnoInforme || !$('#informe')) return;
+  const r = j?.informe || j?.registro;
+  if (r) { datosInforme[m] = r; html = cuerpoParte(r); }
   else if (datosInforme[m]) return avisar('Sin conexión: es el último informe que se pudo traer.');
   else html = `<p class="vacio">${j ? esc(j.error || FALTA_GOOGLE) : 'El informe necesita internet. Probá de nuevo en un rato.'}</p>`;
   $('#informe').innerHTML = html;
@@ -663,15 +669,35 @@ function barras(titulo, filas, ejes, clase = '') {
     <details><summary>Ver los números</summary><dl class="resumen">${filas.filter((f) => f[1]).map((f) => `<dt>${esc(f[0])}</dt><dd class="num">${pesos(f[1])}</dd>`).join('')}</dl></details></section>`;
 }
 const ranking = (titulo, filas) => { const max = Math.max(...filas.map((f) => f[1])); return `<section class="grafico"><h2>${titulo}</h2>${filas.map((f) => `<div class="puesto"><span>${esc(f[0])}${f[2] ? `<small>${f[2]}</small>` : ''}</span><strong class="num">${pesos(f[1])}</strong><i style="width:${Math.max(1, f[1] / max * 100)}%"></i></div>`).join('')}</section>`; };
+const cuantosProd = (n) => n === 1 ? 'un producto' : `${cifra(n)} productos`;
+const faltaCosto = (titulo, filas, nota = 'Tocá uno para agregarle el costo.') => `<details class="falta"><summary>${titulo}</summary><p>${nota}</p>
+  <ul>${filas.map(([id, n, v]) => `<li>${id && prod[id] ? `<button class="item" data-a="producto" data-id="${esc(id)}">` : '<div class="item">'}<span>${esc(n)}${id ? '' : '<small>Vendido sin cargarlo como producto</small>'}</span>${v ? `<span class="num">${pesos(v)}</span>` : ''}${id && prod[id] ? '</button>' : '</div>'}</li>`).join('')}</ul></details>`;
+const FILTROS = { todo: 'Todo', precio: 'Precios', producto: 'Productos', stock: 'Stock', cliente: 'Clientes' };
+function cuerpoRegistro(r) {
+  const l = r.lista.filter((x) => filtroReg === 'todo' || x.k === filtroReg); let dia = '';
+  const detalle = (x) => {
+    if (x.k !== 'precio') return x.b === undefined ? '' : `<span class="num">${x.k === 'stock' ? esc(x.b) : pesos(x.b)}</span>`;
+    const p = x.a > 0 ? Math.round((x.b - x.a) / x.a * 100) : 0;
+    return `<span class="num cambio">${pesos(x.b)}<small>${x.a > 0 ? `antes ${pesos(x.a)}${p ? ` (${p > 0 ? '+' : '−'}${Math.abs(p)}%)` : ''}` : 'antes sin cargar'}</small></span>`;
+  };
+  return `<div class="rapidos filtros">${Object.entries(FILTROS).map(([k, t]) => `<button data-a="filtroReg" data-v="${k}" aria-pressed="${k === filtroReg}">${t} ${cifra(k === 'todo' ? r.total : r.n[k])}</button>`).join('')}</div>
+    ${l.map((x) => { const d = new Date(x.f).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }), t = d === dia ? '' : `${dia ? '</ul>' : ''}<h2>${d}</h2><ul class="lista">`; dia = d;
+      return `${t}<li class="item"><span>${esc(x.q)}<small>${esc(x.h)} · ${esc(x.u)}, ${hora(x.f)}</small></span>${detalle(x)}</li>`; }).join('')}${l.length ? '</ul>' : '<p class="vacio">No hay cambios de este tipo en el mes.</p>'}
+    ${r.total > r.lista.length ? `<p class="nota">Se muestran los últimos ${r.lista.length} cambios.</p>` : ''}
+    <p class="nota">Lo que se cambia directo en la planilla de Google no queda en este registro.</p>`;
+}
 function cuerpoInforme(r) {
-  if (!r.ventas) return '<p class="vacio">No hay ventas en este mes.</p>';
+  const invertiste = `<div><dt>Invertiste en mercadería</dt><dd class="num">${pesos(r.invertido)}</dd></div>`,
+    sinCompra = r.comprasSinCosto.length ? faltaCosto(`Entró mercadería de ${cuantosProd(r.comprasSinCosto.length)} sin precio de costo: lo invertido es más de lo que figura`, r.comprasSinCosto) : '';
+  if (!r.ventas) return `<dl class="datos">${invertiste}</dl>${sinCompra}<p class="vacio">No hay ventas en este mes.</p>`;
   const dif = r.antes ? Math.round((r.total - r.antes) / r.antes * 100) : null, orden = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]);
   const [a, m] = r.mes.split('-').map(Number), dia = (k) => new Date(a, m - 1, k + 1).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric' });
   const horas = r.horas.map((v, h) => [`De ${h} a ${h + 1} h`, v]), desde = r.horas.findIndex((v) => v), hasta = 23 - [...r.horas].reverse().findIndex((v) => v);
-  return `<div class="cartel ganaste">${r.conCosto ? `<span>Ganaste</span><strong class="total">${pesos(r.ganancia)}</strong>` : `<span>Vendiste</span><strong class="total">${pesos(r.total)}</strong>`}</div>
-    <p class="nota">${r.conCosto ? `Es lo vendido menos lo que te costó la mercadería. No descuenta alquiler, sueldos ni comisiones.${r.sinCosto ? ` <strong>Faltan ${pesos(r.sinCosto)} en ventas</strong> de productos sin costo cargado, que no están en esta cuenta.` : ''}`
-      : 'Para ver cuánto ganaste, cargá el “Costo de compra” en cada producto.'}</p>
-    <dl class="datos"><div><dt>Vendiste</dt><dd class="num">${pesos(r.total)}</dd></div><div><dt>Ventas</dt><dd class="num">${cifra(r.ventas)}</dd></div><div><dt>Promedio</dt><dd class="num">${pesos(Math.round(r.total / r.ventas))}</dd></div></dl>
+  return `<div class="cartel ganaste"><span>Ganaste</span><strong class="total">${pesos(r.ganancia)}</strong></div>
+    ${r.nFaltan ? faltaCosto(`En ${cuantosProd(r.nFaltan)} no agregaste el precio de costo, por lo que el resultado no será correcto`, r.faltan, `“Ganaste” no cuenta ${pesos(r.sinCosto)} en ventas de estos productos. Tocá uno para agregarle el costo.`) : ''}
+    <p class="nota">Es lo que vendiste menos lo que te costó esa mercadería, con el costo que tenía el día de la venta. No descuenta alquiler, sueldos ni comisiones.</p>
+    <dl class="datos"><div><dt>Vendiste</dt><dd class="num">${pesos(r.total)}</dd></div>${invertiste}<div><dt>Ventas</dt><dd class="num">${cifra(r.ventas)}</dd></div><div><dt>Promedio</dt><dd class="num">${pesos(Math.round(r.total / r.ventas))}</dd></div></dl>
+    ${sinCompra}<p class="nota">Lo invertido suma lo que cargaste en “Entró mercadería”. Puede ser más que lo vendido si todavía te queda stock.</p>
     ${dif === null ? '' : `<p>${dif === 0 ? 'Igual' : `<strong>${Math.abs(dif)}% ${dif > 0 ? 'más' : 'menos'}</strong>`} que ${r.enCurso ? 'a esta altura d' : ''}el mes anterior (${pesos(r.antes)}).</p>`}
     ${barras('Por día', r.dias.map((v, k) => [dia(k), v]), (k) => k === 0 || (k + 1) % 5 === 0 && k < 30 ? k + 1 : '')}
     ${barras('Por hora', horas.slice(desde, hasta + 1), (k) => (hasta - desde < 9 || k % 3 === 0) ? desde + k : '')}
@@ -717,6 +743,8 @@ function cambiarPersona() {
 const A = {
   menu: verMenu, prender: mirarCaja, persona: cambiarPersona, ventaMano,
   mes: (b) => { const d = new Date(+mesInforme.slice(0, 4), +mesInforme.slice(5) - 1 + +b.dataset.d, 1); mesInforme = mesDe(d); pintar(); },
+  parte: (b) => { parteInforme = b.dataset.v; pintar(); },
+  filtroReg: (b) => { filtroReg = b.dataset.v; $('#informe').innerHTML = cuerpoParte(datosInforme[parteInforme + mesInforme]); },
   barra: (b) => { const g = b.closest('.grafico'); g.querySelectorAll('.elegida').forEach((x) => x.classList.remove('elegida')); b.classList.add('elegida'); g.querySelector('.lectura').innerHTML = `<strong class="num">${pesos(+b.dataset.v)}</strong> <span>${esc(b.dataset.t)}</span>`; },
   eliminar: (b) => activar(b.dataset.id, false), recuperar: (b) => activar(b.dataset.id, true),
   eliminados: () => { verEliminados = !verEliminados; pintarLista(); $('#vista').scrollTop = 0; },
