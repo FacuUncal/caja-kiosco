@@ -1,6 +1,6 @@
 // Guarda la app en el teléfono para que abra sin internet.
 // Al publicar cambios, subí este número: los teléfonos se actualizan al abrir la app, nunca en medio de una venta.
-const VERSION = 'caja-4';
+const VERSION = 'caja-5';
 const ARCHIVOS = ['./', 'index.html', 'estilo.css', 'app.js', 'escaner.js', 'qr.js', 'catalogo.js', 'manifest.webmanifest', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
 
 self.addEventListener('install', (e) => e.waitUntil(

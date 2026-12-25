@@ -4,9 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Caja del kiosco</title>
-<meta name="theme-color" content="#0b6b3a">
+<meta name="theme-color" content="#12133a">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Caja">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icono-192.png">
 <link rel="apple-touch-icon" href="icono-180.png">
@@ -14,24 +17,20 @@
 </head>
 <body>
 <header id="barra" hidden>
-  <strong id="quien"></strong>
+  <button id="volver" data-a="ir" data-v="vender"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Lector</button>
+  <button id="menu" data-a="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Menú</button>
   <button id="estado" data-a="estado" aria-live="polite"></button>
 </header>
+<section id="visor" class="visor" aria-label="Lector de códigos" hidden>
+  <video id="video" playsinline muted></video><div class="mira"></div>
+  <p id="visorTexto" role="status"></p><button id="prender" class="ppal" data-a="prender" hidden>Encender cámara</button>
+</section>
 <main id="vista"></main>
 <footer id="cobro" hidden></footer>
-<nav id="nav" hidden>
-  <button data-a="ir" data-v="vender">Vender</button>
-  <button data-a="ir" data-v="productos">Productos</button>
-  <button data-a="ir" data-v="fiados">Fiados</button>
-  <button data-a="ir" data-v="ventas">Ventas</button>
-</nav>
 <dialog id="dlg"></dialog>
-<dialog id="cam" aria-label="Escáner">
-  <div class="visor"><video id="video" playsinline muted></video><div class="mira"></div><p id="camTexto" role="status"></p></div>
-  <div class="cambusca soloCaja"><input id="camBusca" type="search" placeholder="Sin código: buscá por nombre" aria-label="Buscar producto por nombre" autocomplete="off" enterkeyhint="search"></div>
-  <ul class="lista" id="camLista"></ul>
-  <div class="campie"><div class="soloCaja"><span>Total</span><strong class="total" id="camTotal" aria-live="polite">$0</strong></div>
-    <div class="pie"><button data-a="cerrarCam">Volver</button><button class="ppal soloCaja" id="camFin" data-a="finCam">Finalizar venta</button></div></div>
+<dialog id="cam" aria-label="Leer un código">
+  <div class="visor"><video id="video2" playsinline muted></video><div class="mira"></div><p id="camTexto" role="status"></p></div>
+  <div class="campie"><button class="ancho" data-a="cerrarCam">Volver</button></div>
 </dialog>
 <div id="aviso" role="status"></div>
 <script src="escaner.js"></script>

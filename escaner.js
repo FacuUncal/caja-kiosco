@@ -66,26 +66,41 @@ const Escaner = (() => {
     return null;
   }
 
-  let stream = null, vivo = 0;
+  /* La cámara se pide una sola vez y queda encendida mientras se usa la app: cada pedido puede volver a preguntar el permiso. */
+  let stream = null, pidiendo = null, vivo = 0, donde = null, nativo;
+  const sirve = () => !!stream && stream.getVideoTracks().some((t) => t.readyState === 'live');
 
-  async function abrir(video, alLeer) {
-    cerrar();
-    const turno = vivo;
-    if (!navigator.mediaDevices) throw new Error('Este navegador no permite usar la cámara');
-    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
-    if (turno !== vivo) { s.getTracks().forEach((t) => t.stop()); return; }
-    stream = s; video.srcObject = s; await video.play();
-    let nativo = null;
+  function encender() {
+    if (sirve()) return Promise.resolve(stream);
+    if (!navigator.mediaDevices) return Promise.reject(new Error('Este navegador no permite usar la cámara'));
+    pidiendo ||= navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+      .then((s) => (stream = s)).finally(() => { pidiendo = null; });
+    return pidiendo;
+  }
+
+  /** Muestra la cámara en ese video y avisa cada código. Si ya estaba leyendo ahí, no hace nada. */
+  async function mirar(video, alLeer) {
+    if (donde === video && sirve()) return;
+    const turno = ++vivo; donde = video;
     try {
-      const f = 'BarcodeDetector' in window ? await BarcodeDetector.getSupportedFormats() : [];
-      if (f.includes('ean_13')) nativo = new BarcodeDetector({ formats: f.filter((x) => ['ean_13', 'ean_8', 'upc_a'].includes(x)) });
-    } catch { /* se usa el propio */ }
+      const s = await encender();
+      if (turno !== vivo) return;
+      if (video.srcObject !== s) video.srcObject = s;
+      await video.play().catch((e) => { if (e.name !== 'AbortError') throw e; });
+      if (nativo === undefined) {
+        nativo = null;
+        try {
+          const f = 'BarcodeDetector' in window ? await BarcodeDetector.getSupportedFormats() : [];
+          if (f.includes('ean_13')) nativo = new BarcodeDetector({ formats: f.filter((x) => ['ean_13', 'ean_8', 'upc_a'].includes(x)) });
+        } catch { /* se usa el propio */ }
+      }
+    } catch (e) { if (turno === vivo) { donde = null; throw e; } return; }
     const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
     let anterior = '', ultimo = '', cuando = 0;
     const paso = async () => {
       if (turno !== vivo) return;
       let c = null;
-      if (video.videoWidth) {
+      if (video.videoWidth && !document.hidden) {
         try {
           if (nativo) c = ((await nativo.detect(video))[0] || {}).rawValue || null;
           else {
@@ -107,7 +122,11 @@ const Escaner = (() => {
     paso();
   }
 
-  function cerrar() { vivo++; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  /** Deja de leer, sin apagar la cámara. */
+  function parar() { vivo++; donde = null; }
+  function apagar() { parar(); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  /** Al volver a la app, el teléfono puede haber cortado la cámara. */
+  const cortada = () => !!stream && (!sirve() || stream.getVideoTracks()[0].muted);
 
-  return { abrir, cerrar, normal, linea };
+  return { mirar, parar, apagar, cortada, normal, linea };
 })();

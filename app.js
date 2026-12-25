@@ -131,19 +131,20 @@ function pintarEstado() {
   const b = $('#estado'), n = cola.length;
   b.className = rechazos.length || problema === 'Clave rechazada' ? 'error' : problema || n ? 'espera' : '';
   b.textContent = rechazos.length ? `${rechazos.length} con error` : [problema, n ? `${n} por enviar` : ''].filter(Boolean).join(' · ') || 'Al día';
-  $('#quien').textContent = E.usuario ? E.usuario.n : '';
 }
 
 /* ───────────── Pantallas ───────────── */
 
 function pintar() {
-  const dentro = conexion && base.usuario;
-  $('#barra').hidden = $('#nav').hidden = !dentro;
-  $('#cobro').hidden = !dentro || vista !== 'vender' || !carrito.length;
-  if (!dentro) { $('#vista').innerHTML = vConectar(); return; }
-  document.querySelectorAll('#nav button').forEach((b) => b.dataset.v === vista ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  const dentro = conexion && base.usuario, lector = !!dentro && vista === 'vender';
+  document.body.className = lector ? 'lector' : '';
+  $('#barra').hidden = !dentro; $('#visor').hidden = !lector;
+  $('#volver').hidden = lector; $('#menu').hidden = !lector;
+  $('#cobro').hidden = !lector || !carrito.length;
+  if (!dentro) { Escaner.parar(); $('#vista').innerHTML = vConectar(); return; }
   $('#vista').innerHTML = { vender: vVender, productos: vProductos, fiados: vFiados, ventas: vVentas }[vista]();
   pintarLista(); pintarEstado();
+  if (lector) mirarCaja(); else if (!$('#cam').open) Escaner.parar();
 }
 
 /** Repinta sin perder lo que se está escribiendo. */
@@ -166,7 +167,7 @@ const vConectar = () => `
 const buscador = (txt) => `<div class="fila"><input id="busca" type="search" placeholder="${txt}" aria-label="${txt}" value="${esc(busca)}" autocomplete="off" enterkeyhint="search">
   <button class="ppal" data-a="escanear">Escanear</button></div>`;
 
-const vVender = () => `${buscador('Buscar producto')}
+const vVender = () => `<div class="fila"><input id="busca" type="search" placeholder="Sin código: buscá por nombre" aria-label="Buscar producto por nombre" value="${esc(busca)}" autocomplete="off" enterkeyhint="search"></div>
   <ul class="lista" id="lista"></ul>
   <div class="rapidos" id="rapidos"></div>
   <div id="carrito"></div>`;
@@ -192,7 +193,7 @@ function vVentas() {
     ${dia.length ? `<dl class="resumen">${por('m')}</dl><h2>Por vendedor</h2><dl class="resumen">${por('v')}</dl>` : ''}
     <h2>Últimas ventas</h2>
     ${l.length ? `<ul class="lista">${l.slice(0, 80).map((t) => `<li><button class="item" data-a="ticket" data-id="${esc(t.id)}"><span class="${t.e === 'Anulado' ? 'anulado' : ''}">
-      ${esc(t.i.map((x) => x[1]).join(', ')) || 'Venta'}<small>${new Date(t.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${esc(t.v)} · ${esc(t.m)}${t.cl && cli[t.cl] ? ' a ' + esc(cli[t.cl].n) : ''}${t.sc ? ' · sin confirmar' : ''}${t.pend ? ' · por enviar' : ''}</small></span>
+      ${esc(t.i.map((x) => x[1]).join(', ')) || 'Venta'}<small>${new Date(t.f).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} · ${esc(t.v)} · ${esc(t.m)}${t.cl && cli[t.cl] ? ' a ' + esc(cli[t.cl].n) : ''}${t.sc ? ' · sin confirmar' : ''}${t.pend ? ' · por enviar' : ''}</small></span>
       <span class="num ${t.e === 'Anulado' ? 'anulado' : ''}">${pesos(t.t)}</span></button></li>`).join('')}</ul>` : '<p class="vacio">Las ventas van a aparecer acá.</p>'}`;
 }
 
@@ -221,7 +222,7 @@ function pintarLista() {
   const ul = $('#lista'); if (!ul) return;
   if (vista === 'vender') {
     ul.innerHTML = busca.trim() ? paraVender(busca) : '';
-    $('#rapidos').hidden = !!busca;
+    $('#rapidos').hidden = !!busca.trim();
     $('#rapidos').innerHTML = `<button data-a="varios">Varios<small>Precio libre</small></button>` + E.productos.filter((p) => p.br && p.act).sort((a, b) => a.n.localeCompare(b.n))
       .map((p) => `<button data-a="sumar" data-id="${esc(p.id)}">${esc(p.n)}<small class="num">${p.pl ? 'Precio libre' : pesos(p.pr)}</small></button>`).join('');
     pintarCarrito();
@@ -234,8 +235,8 @@ function pintarLista() {
 
 const total = () => r2(carrito.reduce((s, x) => s + r2(x.cant * x.precio), 0));
 
-/** Lo último agregado va primero. */
-const lineas = () => carrito.map((x, i) => `<li class="linea ${x === ultimo ? 'ultimo' : ''}"><span>${esc(x.desc)}</span><strong class="num">${pesos(r2(x.cant * x.precio))}</strong>
+/** Lo último agregado va primero y en grande, como un cartel de precio, para que lo vea el cliente. */
+const lineas = () => carrito.map((x, i) => `<li class="linea ${x === ultimo ? 'ultimo' : ''}"><span class="que">${esc(x.desc)}</span><strong class="num">${pesos(r2(x.cant * x.precio))}</strong>
     <span class="suave num">${x.cant === 1 ? '' : `${cifra(x.cant)} × ${pesos(x.precio)}`}</span>
     <div class="cant"><button data-a="menos" data-i="${i}" aria-label="Quitar uno de ${esc(x.desc)}">−</button><button class="n num" data-a="cuantos" data-i="${i}" aria-label="Cambiar cantidad">${cifra(x.cant)}</button><button data-a="mas" data-i="${i}" aria-label="Agregar uno de ${esc(x.desc)}">+</button></div></li>`).reverse().join('');
 
@@ -246,24 +247,23 @@ function agregarLinea(x) { carrito = carrito.filter((c) => c !== x); carrito.pus
 function pintarCarrito() {
   const c = $('#carrito'); if (!c) return;
   mem.poner('carrito', carrito);
-  c.innerHTML = carrito.length ? `<div class="fila entre"><h2>Ticket</h2><button class="peligro" data-a="vaciar">Vaciar</button></div><ul class="lista" style="margin-top:4px">${lineas()}</ul>`
-    : busca ? '' : '<p class="vacio">Escaneá, buscá o tocá un producto para empezar.</p>';
-  const q = $('#camBusca').value;
-  $('#cam').classList.toggle('buscando', !!q.trim());
-  $('#camLista').innerHTML = q.trim() ? paraVender(q) : lineas() || '<li><p class="vacio">Los productos van a aparecer acá.</p></li>';
-  $('#camTotal').textContent = pesos(total());
-  $('#camFin').disabled = !carrito.length;
-  $('#cobro').hidden = !carrito.length;
-  $('#cobro').innerHTML = `<div class="fila entre"><span class="total" aria-live="polite">${pesos(total())}</span><button class="ppal" data-a="cobrar">Cobrar</button></div>`;
+  if (!carrito.includes(ultimo)) ultimo = carrito[carrito.length - 1] || null;
+  const q = !!busca.trim();
+  c.hidden = q;
+  c.innerHTML = carrito.length ? `<ul class="ticket">${lineas()}</ul><button class="vaciar" data-a="vaciar">Vaciar ticket</button>`
+    : '<p class="vacio">Pasá un producto por la cámara.<br>El precio aparece acá.</p>';
+  $('#cobro').hidden = !carrito.length || q;
+  const n = carrito.length;
+  $('#cobro').innerHTML = `<div><span class="cuanto"><small>Total, ${n} ${n === 1 ? 'producto' : 'productos'}</small><span class="total" aria-live="polite">${pesos(total())}</span></span><button class="cobrar" data-a="cobrar">Cobrar</button></div>`;
 }
 
 /* ───────────── Ventanas ───────────── */
 
 function abrirDlg(titulo, html) {
   const d = $('#dlg');
-  d.innerHTML = `<div class="cierre"><h1>${esc(titulo)}</h1><button data-a="cerrar">Cerrar</button></div>${html}`;
+  d.innerHTML = `<div class="cierre"><h1 tabindex="-1">${esc(titulo)}</h1><button data-a="cerrar">Cerrar</button></div>${html}`;
   if (!d.open) d.showModal();
-  d.scrollTop = 0; d.querySelector('[autofocus]')?.focus();
+  d.scrollTop = 0; (d.querySelector('[autofocus]') || d.querySelector('h1')).focus();
 }
 function cerrar() { $('#dlg').close(); }
 // El aviso de cierre llega tarde: si ya se abrió otra ventana, no hay que borrarla.
@@ -307,7 +307,8 @@ function sumar(id, cuantos = 1) {
   agregarLinea(x || { id, desc: p.n, cant: cuantos, precio: p.pr });
   limpiarBusqueda();
 }
-function limpiarBusqueda() { busca = ''; $('#camBusca').value = ''; if ($('#busca')) $('#busca').value = ''; pintarLista(); }
+/** En iPhone, tocar un resultado no cierra el teclado: hay que hacerlo acá para que vuelva la cámara. */
+function limpiarBusqueda() { busca = ''; const b = $('#busca'); if (b) { b.value = ''; b.blur(); } document.body.classList.remove('buscando'); pintarLista(); }
 
 function varios() {
   pedir('Varios', campo('precio', 'Precio', '', DEC + ' required') + campo('desc', 'Qué es (opcional)', '', 'maxlength="60"'), 'Agregar', (f) => {
@@ -317,25 +318,24 @@ function varios() {
 }
 
 let cobro = null;
-function cobrar() { cobro = { canal: 'Mostrador', metodo: 'Efectivo', cliente: '' }; pintarCobro(); }
-const itemsCobro = () => carrito.map((x) => ({ id: x.id, desc: x.desc, cant: x.cant, precio: cobro.canal === 'PedidosYa' && !x.libre ? prod[x.id]?.py || x.precio : x.precio }));
+function cobrar() { cobro = { metodo: 'Efectivo', cliente: '' }; pintarCobro(); }
+const itemsCobro = () => carrito.map((x) => ({ id: x.id, desc: x.desc, cant: x.cant, precio: x.precio }));
 function pintarCobro() {
-  const t = r2(itemsCobro().reduce((s, x) => s + r2(x.cant * x.precio), 0)), cs = [...E.clientes].sort((a, b) => a.n.localeCompare(b.n));
-  abrirDlg('Cobrar', `<p class="total" style="margin:12px 0 0">${pesos(t)}</p><form data-f="cobrar">
-    ${E.cfg.pya ? '' : seg('canal', 'Venta por', ['Mostrador', 'PedidosYa'], cobro.canal)}
-    ${cobro.canal === 'PedidosYa' ? '<p class="suave" style="margin:0">Usa los precios de PedidosYa y queda para la liquidación.</p>' : seg('metodo', 'Paga con', ['Efectivo', 'Mercado Pago', 'Fiado'], cobro.metodo)}
-    ${cobro.canal !== 'PedidosYa' && cobro.metodo === 'Mercado Pago' && !E.cfg.mpa ? '<p class="suave" style="margin:0">Cobralo con tu QR o alias de siempre y finalizá. El QR con el monto se activa al vincular la cuenta.</p>' : ''}
-    ${cobro.canal !== 'PedidosYa' && cobro.metodo === 'Fiado' ? `<label>Cliente<select name="cliente"><option value="">Elegí un cliente</option>${cs.map((c) => `<option value="${esc(c.id)}" ${c.id === cobro.cliente ? 'selected' : ''}>${esc(c.n)} (debe ${pesos(c.s)})</option>`).join('')}</select></label>
+  const cs = [...E.clientes].sort((a, b) => a.n.localeCompare(b.n)), mp = cobro.metodo === 'Mercado Pago';
+  abrirDlg('Cobrar', `<p class="cartel total">${pesos(total())}</p><form data-f="cobrar">
+    ${seg('metodo', 'Paga con', ['Efectivo', 'Mercado Pago', 'Fiado'], cobro.metodo)}
+    ${mp && !E.cfg.mpa ? '<p class="nota">Todavía no vinculaste Mercado Pago, por eso no aparece el QR. Cobrá con tu QR o alias de siempre y después finalizá.</p>' : ''}
+    ${cobro.metodo === 'Fiado' ? `<label>Cliente<select name="cliente"><option value="">Elegí un cliente</option>${cs.map((c) => `<option value="${esc(c.id)}" ${c.id === cobro.cliente ? 'selected' : ''}>${esc(c.n)} (${c.s < 0 ? 'a favor ' + pesos(-c.s) : 'debe ' + pesos(c.s)})</option>`).join('')}</select></label>
       <button type="button" data-a="clienteEnCobro">Cliente nuevo</button>` : ''}
     <p id="falla" class="mal" role="alert" hidden></p>
-    <button class="ppal">${cobro.canal !== 'PedidosYa' && cobro.metodo === 'Mercado Pago' && E.cfg.mpa ? 'Mostrar QR' : 'Finalizar venta'}</button></form>`);
+    <button class="ppal">${mp && E.cfg.mpa ? 'Mostrar QR' : 'Finalizar venta'}</button></form>`);
 }
 function finalizar() {
-  const py = cobro.canal === 'PedidosYa', metodo = py ? 'PedidosYa' : cobro.metodo;
+  const metodo = cobro.metodo;
   if (metodo === 'Fiado' && !cli[cobro.cliente]) return falla('Elegí a quién le fiás.');
-  const items = itemsCobro(), t = r2(items.reduce((s, x) => s + r2(x.cant * x.precio), 0));
+  const items = itemsCobro(), t = total();
   if (metodo === 'Mercado Pago' && E.cfg.mpa) return cobrarConQR(items, t);
-  if (!items.length || !registrar('venta', { canal: cobro.canal, metodo, idCliente: metodo === 'Fiado' ? cobro.cliente : '', items }, nuevoId('T'))) return;
+  if (!items.length || !registrar('venta', { canal: 'Mostrador', metodo, idCliente: metodo === 'Fiado' ? cobro.cliente : '', items }, nuevoId('T'))) return;
   ventaLista(t);
 }
 function ventaLista(t) { carrito = []; ultimo = null; mem.poner('carrito', carrito); cerrar(); pintar(); avisar(`Venta guardada: ${pesos(t)}`); }
@@ -429,29 +429,40 @@ function pintarQR() {
 
 /* ───────────── Escáner ───────────── */
 
+let audio = null;
+/** El teléfono solo deja sonar después del primer toque en la pantalla. */
+document.addEventListener('pointerdown', () => { try { audio ||= new AudioContext(); if (audio.state !== 'running') audio.resume(); } catch { /* sin sonido */ } });
 function pip() {
-  try { const c = pip.c ||= new AudioContext(), o = c.createOscillator(), g = c.createGain(); g.gain.value = .15; o.frequency.value = 1400; o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + .08); } catch { /* sin sonido */ }
+  try { if (audio?.state === 'running') { const o = audio.createOscillator(), g = audio.createGain(); g.gain.value = .15; o.frequency.value = 1400; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + .08); } } catch { /* sin sonido */ }
   navigator.vibrate?.(60);
 }
-/** Con lista: cámara chica arriba y, abajo, los precios para mostrarle al cliente. Sin lista: solo leer un código. */
-async function escanear(alLeer, conLista = false) {
-  if ($('#cam').open) $('#cam').close();
-  $('#cam').classList.toggle('caja', conLista);
-  $('#camTexto').textContent = 'Apuntá al código de barras'; $('#cam').showModal();
-  if (conLista) { ultimo = null; $('#camBusca').value = ''; pintarCarrito(); }
-  try { await Escaner.abrir($('#video'), (c) => { if ($('#cam').classList.contains('caja') && $('#dlg').open) return; pip(); alLeer(c); }); }
-  catch (e) { $('#camTexto').textContent = e.name === 'NotAllowedError' ? 'La cámara está bloqueada. Permitila en los ajustes del navegador.' : 'No pude abrir la cámara. Buscá el producto por nombre.'; }
+function destello(visor) { visor.classList.remove('leyo'); void visor.offsetWidth; visor.classList.add('leyo'); }
+const sinCamara = (e) => e.name === 'NotAllowedError' ? 'La cámara no tiene permiso. Tocá el botón y elegí Permitir.' : 'No pude encender la cámara. Mientras tanto, buscá por nombre.';
+
+/** El lector de la pantalla principal: siempre encendido, sin tocar nada. */
+async function mirarCaja() {
+  if ($('#cam').open) return;
+  const texto = $('#visorTexto'), boton = $('#prender');
+  try {
+    await Escaner.mirar($('#video'), (c) => { if ($('#dlg').open || $('#cam').open) return; pip(); destello($('#visor')); codigoLeido(c); });
+    texto.textContent = ''; boton.hidden = true; $('#visor').classList.remove('apagado');
+  } catch (e) { texto.textContent = sinCamara(e); boton.hidden = false; $('#visor').classList.add('apagado'); }
 }
-$('#cam').addEventListener('close', () => { if (!$('#cam').open) Escaner.cerrar(); });
+/** Lee un solo código, para cargar o buscar un producto. */
+async function escanear(alLeer) {
+  $('#camTexto').textContent = 'Apuntá al código de barras'; if (!$('#cam').open) $('#cam').showModal();
+  try { await Escaner.mirar($('#video2'), (c) => { pip(); alLeer(c); }); } catch (e) { $('#camTexto').textContent = sinCamara(e); }
+}
+$('#cam').addEventListener('close', () => { if ($('#cam').open) return; if (vista === 'vender' && base.usuario) mirarCaja(); else Escaner.parar(); });
 
 const porCodigo = (c) => E.productos.find((p) => p.cb && Escaner.normal(p.cb) === c);
 function codigoLeido(c) {
   const p = porCodigo(c);
   if (vista === 'productos') { $('#cam').close(); return p ? editarProducto(p.id) : codigoNuevo(c); }
   if (!p) return codigoNuevo(c);
-  if (!p.act) { $('#camTexto').textContent = p.n + ' está desactivado'; return avisar(p.n + ' está desactivado.'); }
+  if (!p.act) return avisar(p.n + ' está desactivado.');
   sumar(p.id);
-  $('#camLista').scrollTop = 0;
+  $('#vista').scrollTop = 0;
 }
 let buscandoCodigo = 0;
 /** Código que no está en el negocio: si el catálogo lo conoce, solo falta el precio y la cantidad. */
@@ -484,9 +495,9 @@ function editarProducto(id, codigo = '', nombre = '', conocido = false) {
     <datalist id="cats">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
     <label>Código de barras<span class="fila"><input name="cb" value="${esc(x.cb)}" inputmode="numeric" autocomplete="off"><button type="button" data-a="escanearCampo">Escanear</button></span></label>
     <div id="stock">${camposStock(x)}</div>
-    <div>${tilde('br', 'Botón rápido en la pantalla de venta', x.br)}${tilde('pl', 'Precio libre: se escribe en cada venta', x.pl)}</div>
-    ${adm ? `<h2 style="margin:0">Solo administrador</h2><div class="par">${campo('co', 'Costo de compra', x.co || '', DEC)}${campo('sku', 'SKU en PedidosYa', x.sku || '')}</div>
-      <div>${tilde('pub', 'Publicar en PedidosYa' + (x.py ? ` a ${pesos(x.py)}` : ''), x.pub)}${n ? '' : tilde('act', 'Activo', x.act)}</div>` : ''}
+    <div>${tilde('br', 'Botón rápido debajo del lector', x.br)}${tilde('pl', 'Precio libre: se escribe en cada venta', x.pl)}</div>
+    ${adm ? `<h2 style="margin:0">Solo administrador</h2><div class="par">${campo('co', 'Costo de compra', x.co || '', DEC)}${E.cfg.pya ? campo('sku', 'SKU en PedidosYa', x.sku || '') : ''}</div>
+      <div>${E.cfg.pya ? tilde('pub', 'Publicar en PedidosYa' + (x.py ? ` a ${pesos(x.py)}` : ''), x.pub) : ''}${n ? '' : tilde('act', 'Activo', x.act)}</div>` : ''}
     <p id="falla" class="mal" role="alert" hidden></p><button class="ppal">Guardar</button></form>`);
 }
 function camposStock(x) {
@@ -513,7 +524,7 @@ function guardarProducto(f, form) {
   pon('Sale_De', edita.de || '', p?.de);
   if (edita.de) pon('Unidades_Por_Envase', nums.ue, p?.ue);
   if (E.usuario.admin) {
-    pon('Costo_Compra', nums.co || 0, p?.co); pon('SKU_PedidosYa', f.sku.trim(), p?.sku); pon('Publicar_PedidosYa', marcado('pub'), p?.pub);
+    pon('Costo_Compra', nums.co || 0, p?.co); if ('sku' in f && form.elements.pub) { pon('SKU_PedidosYa', f.sku.trim(), p?.sku); pon('Publicar_PedidosYa', marcado('pub'), p?.pub); }
     if (p) pon('Activo', marcado('act'), p.act);
   }
   if (Object.keys(c).length && !registrar('producto', { id: edita.id, campos: c }, nuevoId('E'))) return;
@@ -547,20 +558,27 @@ function verCliente(id) {
 function verTicket(id) {
   const t = E.tickets.find((x) => x.id === id); if (!t) return;
   const puede = t.e === 'Cerrado' && (E.usuario.admin || (t.v === E.usuario.n && new Date(t.f).toDateString() === new Date().toDateString()));
-  abrirDlg(t.e === 'Anulado' ? 'Venta anulada' : 'Venta', `<p class="suave">${new Date(t.f).toLocaleString('es-AR')} · ${esc(t.v)} · ${esc(t.c)} · ${esc(t.m)}</p>
+  abrirDlg(t.e === 'Anulado' ? 'Venta anulada' : 'Venta', `<p class="suave">${new Date(t.f).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })} · ${esc(t.v)} · ${esc(t.c)} · ${esc(t.m)}</p>
     <ul class="lista">${t.i.map((x) => `<li class="linea"><span>${cifra(x[0])} × ${esc(x[1])}</span><span class="num">${pesos(x[2])}</span></li>`).join('')}</ul>
     <p class="total" style="margin:16px 0">${pesos(t.t)}</p>${puede && t.m === 'Mercado Pago' ? '<p>Anular corrige el stock, pero no devuelve la plata: eso se hace desde Mercado Pago.</p>' : ''}${puede ? `<button class="peligro ancho" data-a="anular" data-id="${esc(id)}">Anular venta</button>` : ''}`);
 }
 
 /* ───────────── Eventos ───────────── */
 
+const ICO = { productos: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', fiados: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', ventas: 'M5 20V11M12 20V4M19 20v-6' };
+function verMenu() {
+  const hoy = new Date().toDateString(), deben = E.clientes.reduce((s, c) => s + Math.max(0, c.s), 0), dia = E.tickets.filter((t) => t.e === 'Cerrado' && new Date(t.f).toDateString() === hoy).reduce((s, t) => s + t.t, 0);
+  const ir = (v, t, d) => `<button data-a="ir" data-v="${v}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO[v]}"/></svg><span>${t}<small class="num">${d}</small></span></button>`;
+  abrirDlg(E.usuario.n, `<div class="menu">${ir('productos', 'Productos', `${cifra(E.productos.length)} cargados`)}${ir('fiados', 'Fiados', `Te deben ${pesos(deben)}`)}${ir('ventas', 'Ventas', `Hoy ${pesos(dia)}`)}</div>`);
+}
+
 const A = {
-  ir: (b) => { vista = b.dataset.v; busca = ''; pintar(); $('#vista').scrollTop = 0; },
+  menu: verMenu, prender: mirarCaja,
+  ir: (b) => { if ($('#dlg').open) cerrar(); vista = b.dataset.v; busca = ''; pintar(); $('#vista').scrollTop = 0; },
   cerrar, cerrarCam: () => $('#cam').close(),
   estado: () => { if (rechazos.length) { vista = 'ventas'; busca = ''; pintar(); } else { $('#estado').textContent = 'Actualizando…'; sincronizar(); } },
   sumar: (b) => sumar(b.dataset.id), varios,
-  escanear: () => escanear(codigoLeido, vista === 'vender'),
-  finCam: () => { $('#cam').close(); cobrar(); },
+  escanear: () => escanear(codigoLeido),
   reintentarQR: crearQR, cancelarQR, soltarQR,
   sinConfirmar: (b) => { if (b.dataset.seguro) terminarQR(false); else { b.dataset.seguro = 1; b.textContent = '¿Viste el pago? Tocá otra vez'; } },
   menos: (b) => { const x = carrito[b.dataset.i]; x.cant = r6(x.cant - 1); if (x.cant <= 0) carrito.splice(b.dataset.i, 1); pintarCarrito(); },
@@ -610,11 +628,14 @@ const F = {
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
 document.addEventListener('submit', (e) => { e.preventDefault(); F[e.target.dataset.f](Object.fromEntries(new FormData(e.target)), e.target); });
-document.addEventListener('input', (e) => { if (e.target.id === 'busca') { busca = e.target.value; pintarLista(); } if (e.target.id === 'camBusca') { pintarCarrito(); $('#camLista').scrollTop = 0; } });
+document.addEventListener('input', (e) => { if (e.target.id === 'busca') { busca = e.target.value; pintarLista(); } });
+// Al escribir, la cámara se achica para dejar lugar a los resultados. La demora evita que la lista se mueva justo al tocarla.
+document.addEventListener('focusin', (e) => { if (e.target.id === 'busca') document.body.classList.add('buscando'); });
+document.addEventListener('focusout', (e) => { if (e.target.id === 'busca') setTimeout(() => { if (document.activeElement?.id !== 'busca') document.body.classList.remove('buscando'); }, 300); });
 document.addEventListener('change', (e) => { if (e.target.name === 'cliente' && cobro) cobro.cliente = e.target.value; });
 // Enter: sirve también para lectores de código USB o Bluetooth, que escriben el número y mandan Enter.
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || !['busca', 'camBusca'].includes(e.target.id)) return;
+  if (e.key !== 'Enter' || e.target.id !== 'busca') return;
   e.preventDefault();
   const q = e.target.value.trim(), c = Escaner.normal(q), p = q && porCodigo(c), l = buscar(q, (x) => x.act);
   if (p) { limpiarBusqueda(); codigoLeido(c); } else if (/^\d{8,14}$/.test(c)) { limpiarBusqueda(); codigoNuevo(c); }
@@ -635,7 +656,12 @@ if ('serviceWorker' in navigator && window === window.top) {
   }).catch(() => {});
 }
 addEventListener('online', sincronizar);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  sincronizar();
+  // El teléfono corta la cámara al salir de la app y suele devolverla solo; si no, se vuelve a encender.
+  setTimeout(() => { if (document.hidden || !Escaner.cortada()) return; Escaner.apagar(); if ($('#cam').open) $('#cam').close(); else if (vista === 'vender' && base.usuario) mirarCaja(); }, 1500);
+});
 setInterval(() => { if (!document.hidden) sincronizar(); }, 60000);
 rearmar(); pintar(); sincronizar();
 setTimeout(Catalogo.preparar, 5000);
